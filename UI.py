@@ -32,7 +32,7 @@ from preprocessing import CSV_PATH, FEATURES, NOMINAL, ORDINAL, TARGET, TARGET_M
 HERE = Path(__file__).resolve().parent
 PRE_PATH = HERE / "data" / "processed" / "preprocessor.joblib"
 MODELS = {
-    "Logistic Regression": {
+    "Logistic Regression (Baseline)": {
         "model": HERE / "results" / "logistic_regression" / "lr_baseline.joblib",
         "summary": HERE / "results" / "logistic_regression" / "lr_results_summary.csv",
         "per_class": HERE / "results" / "logistic_regression" / "lr_per_class.csv",
@@ -83,16 +83,20 @@ def load_model(path):
 # ----------------------------------------------------------------------------
 # Sidebar: model selection
 # ----------------------------------------------------------------------------
-st.sidebar.header("Model")
-model_name = st.sidebar.radio("Choose a model", list(MODELS))
-st.sidebar.caption("Used on the Prediction, Major scenarios and Feature signal tabs.")
 comparison_only = st.session_state.get("comparison_only", False)
+if comparison_only:
+    model_name = list(MODELS)[0]
+    st.sidebar.caption("Comparing the final saved results for all models.")
+else:
+    st.sidebar.header("Model")
+    model_name = st.sidebar.radio("Choose a model", list(MODELS))
+    st.sidebar.caption("Used on the Prediction, Major scenarios and Feature signal tabs.")
 if comparison_only:
     if st.sidebar.button("Back to model workspace", key="close_model_comparison"):
         st.session_state["comparison_only"] = False
         st.rerun()
 else:
-    if st.sidebar.button("Compare selected model", type="primary", key="open_model_comparison"):
+    if st.sidebar.button("Compare all models", type="primary", key="open_model_comparison"):
         st.session_state["comparison_only"] = True
         st.rerun()
 
@@ -483,58 +487,73 @@ def correlation_heatmap(df):
 
 
 # ---- model comparison helpers ------------------------------------------------
-def stage_chart(summaries, metric):
-    """One metric for every tuning stage (Baseline / Tuned / Fine-tuned) of every model."""
-    long = pd.concat([df[["Model", metric]].rename(columns={"Model": "Stage", metric: "Value"}).assign(Model=name)
-                      for name, df in summaries.items()])
-    order = list(next(iter(summaries.values()))["Model"])
-    base = alt.Chart(long).encode(x=alt.X("Stage:N", sort=order, title=None, axis=alt.Axis(labelAngle=0)),
-                                  xOffset="Model:N", y=alt.Y("Value:Q", scale=alt.Scale(domain=[0, 1]), title=None))
+def comparison_chart(table):
+    long = table[METRICS].reset_index(names="Model").melt(
+        id_vars="Model", var_name="Metric", value_name="Value")
+    base = alt.Chart(long).encode(
+        x=alt.X("Metric:N", sort=METRICS, title=None, axis=alt.Axis(labelAngle=0)),
+        xOffset="Model:N", y=alt.Y("Value:Q", scale=alt.Scale(domain=[0, 1]), title=None))
     bars = base.mark_bar().encode(color=alt.Color("Model:N", title=None))
     labels = base.mark_text(dy=-8, fontSize=11).encode(text=alt.Text("Value:Q", format=".3f"))
-    return (bars + labels).properties(width=440, height=300)
+    return (bars + labels).properties(width=560, height=320)
 
 
-def per_class_stage_chart(path, metric):
-    """Compare one selected model's per-class metric across its saved stages."""
-    frame = pd.read_csv(path, index_col=[0, 1])
-    frame.index.names = ["Stage", "Class"]
-    long = frame.reset_index()[["Stage", "Class", metric]]
+def per_class_chart(per_class, metric):
+    long = pd.concat([df[[metric]].reset_index(names="Class").rename(columns={metric: "Value"}).assign(Model=name)
+                      for name, df in per_class.items()])
     base = alt.Chart(long).encode(
         x=alt.X("Class:N", sort=CLASS_ORDER, title=None, axis=alt.Axis(labelAngle=0)),
-        xOffset="Stage:N",
-        y=alt.Y(f"{metric}:Q", scale=alt.Scale(domain=[0, 1]), title=None))
-    bars = base.mark_bar().encode(color=alt.Color("Stage:N", title="Training stage"))
-    labels = base.mark_text(dy=-8, fontSize=10).encode(text=alt.Text(f"{metric}:Q", format=".3f"))
+        xOffset="Model:N", y=alt.Y("Value:Q", scale=alt.Scale(domain=[0, 1]), title=None))
+    bars = base.mark_bar().encode(color=alt.Color("Model:N", title=None))
+    labels = base.mark_text(dy=-8, fontSize=10).encode(text=alt.Text("Value:Q", format=".3f"))
     return (bars + labels).properties(width=560, height=340)
 
 
+def final_per_class(path):
+    """Read the per-class metrics from a model's final saved stage."""
+    frame = pd.read_csv(path, index_col=[0, 1])
+    stages = list(dict.fromkeys(frame.index.get_level_values(0)))
+    final_stage = "Fine-tuned" if "Fine-tuned" in stages else "Baseline" if "Baseline" in stages else stages[-1]
+    return frame.xs(final_stage, level=0)
+
+
 def render_model_comparison():
-    st.subheader(f"{model_name}: model comparison")
-    st.caption("Compare this model's baseline with its tuned and fine-tuned stages. "
-               "Test-set precision, recall and F1 are macro averages over the three classes.")
-    paths = MODELS[model_name]
-    if not paths["summary"].exists():
-        st.info(f"No saved results for {model_name} yet. Train it to create its result files.")
+    st.subheader("Final results: all models")
+    st.caption("Random Forest and XGBoost use their fine-tuned results; Logistic Regression uses its baseline. "
+               "Precision, recall and F1 are macro averages over the three classes.")
+    summaries = {name: pd.read_csv(paths["summary"])
+                 for name, paths in MODELS.items() if paths["summary"].exists()}
+    if not summaries:
+        st.info("No model results are available yet. Train a model to create its result files.")
         return
 
-    selected_summary = pd.read_csv(paths["summary"])
-    if model_name == "Logistic Regression":
-        st.caption("Logistic regression is the baseline model, so it has no tuning or fine-tuning stages.")
-    stage_cols = [c for c in ["Model"] + METRICS + ["F1 weighted", "ROC AUC", "CV F1"]
-                  if c in selected_summary.columns]
-    st.dataframe(selected_summary[stage_cols].round(4), width="stretch", hide_index=True)
+    final_rows, final_stage_names, per_class = {}, {}, {}
+    for name, df in summaries.items():
+        selected = df[df["Model"] == "Fine-tuned"]
+        if selected.empty:
+            selected = df[df["Model"] == "Baseline"]
+        if selected.empty:
+            selected = df.tail(1)
+        final_stage_names[name] = selected.iloc[-1]["Model"]
+        final_rows[name] = selected.iloc[-1]
+        pc_path = MODELS[name]["per_class"]
+        if pc_path.exists():
+            per_class[name] = final_per_class(pc_path)
+
+    result_table = pd.DataFrame(final_rows).T
+    display_cols = [c for c in METRICS + ["F1 weighted", "ROC AUC"] if c in result_table.columns]
+    result_table = result_table[display_cols].astype(float)
+    result_table.insert(0, "Final stage", pd.Series(final_stage_names))
+    number_format = {column: "{:.4f}" for column in display_cols}
+    st.dataframe(result_table.style.format(number_format).highlight_max(axis=0, subset=display_cols),
+                 width="stretch")
+    st.altair_chart(comparison_chart(result_table))
+
     metric = st.radio("Metric to inspect", ["F1", "Precision", "Recall", "Accuracy"],
                       horizontal=True, key="cmp_metric")
-    st.markdown(f"### {metric} by training stage - {model_name}")
-    st.altair_chart(stage_chart({model_name: selected_summary}, metric))
-
-    if paths["per_class"].exists():
-        st.markdown(f"### {metric} by class and training stage")
-        st.altair_chart(per_class_stage_chart(paths["per_class"], metric))
-        with st.expander("Show per-class scores for every stage"):
-            st.dataframe(pd.read_csv(paths["per_class"], index_col=[0, 1]).round(4),
-                         width="stretch")
+    if metric != "Accuracy" and per_class:
+        st.markdown(f"### Final {metric} by severity class")
+        st.altair_chart(per_class_chart(per_class, metric))
 
 
 def render_eda():
