@@ -1,0 +1,23 @@
+Multinomial logistic regression baseline
+
+Ordinary linear regression is unsuitable because accident_severity is a three-class label.
+Training rows: 500,000 of 8,000,000 (stratified sample)
+Test rows: 2,000,000 (untouched)
+Parameters: {'C': 1.0, 'solver': 'lbfgs', 'max_iter': 300, 'class_weight': 'balanced', 'random_state': 42}
+
+Metrics: {'accuracy': 0.781827, 'precision_macro': 0.6645238172860984, 'recall_macro': 0.7434695682873619, 'f1_macro': 0.6929942849242295, 'f1_weighted': 0.7987861549176326, 'roc_auc_macro': 0.9043516042361442}
+Train macro F1: 0.6927
+Fit seconds: 2.0
+
+Classification report
+              precision    recall  f1-score   support
+
+ No_Accident     0.9490    0.8199    0.8798   1488220
+       Minor     0.4197    0.6081    0.4967    346085
+       Major     0.6248    0.8024    0.7026    165695
+
+    accuracy                         0.7818   2000000
+   macro avg     0.6645    0.7435    0.6930   2000000
+weighted avg     0.8306    0.7818    0.7988   2000000
+
+Total seconds: 13.8

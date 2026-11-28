@@ -1,0 +1,4 @@
+Model,Accuracy,Precision,Recall,F1,F1 weighted,ROC AUC,CV accuracy,CV F1,train F1,fit seconds
+Baseline,0.8417,0.7335,0.6832,0.7042,0.8317,0.9187,0.8401,0.7013,0.7127,26.2838
+Tuned (random search),0.8418,0.734,0.6834,0.7044,0.8318,0.9189,0.8413,0.7036,0.7081,19.3347
+Fine-tuned,0.8418,0.7339,0.6835,0.7045,0.8319,0.9189,0.8417,0.7044,0.708,19.3015
