@@ -1,0 +1,22 @@
+XGBoost model evaluation
+
+                Model  Accuracy  Precision  Recall     F1  F1 weighted  ROC AUC
+             Baseline    0.8417     0.7335  0.6832 0.7042       0.8317   0.9187
+Tuned (random search)    0.8418     0.7340  0.6834 0.7044       0.8318   0.9189
+           Fine-tuned    0.8418     0.7339  0.6835 0.7045       0.8319   0.9189
+
+Final model parameters
+{'subsample': 0.8, 'reg_lambda': 4.0, 'n_estimators': 250, 'min_child_weight': 10, 'max_depth': 6, 'learning_rate': 0.05, 'colsample_bytree': 0.9}
+
+Classification report
+              precision    recall  f1-score   support
+
+ No_Accident     0.8961    0.9567    0.9254   1488220
+       Minor     0.5767    0.4361    0.4967    346085
+       Major     0.7289    0.6578    0.6916    165695
+
+    accuracy                         0.8418   2000000
+   macro avg     0.7339    0.6835    0.7045   2000000
+weighted avg     0.8270    0.8418    0.8319   2000000
+
+Total run time: 3.6 min

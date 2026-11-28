@@ -1,0 +1,29 @@
+Rows read: 10,000,000 | usable target: 10,000,000
+Raw target distribution:
+                rows  share_%
+No_Accident  7441101    74.41
+Minor        1730426    17.30
+Major         828473     8.28
+Removed manually (9): vehicle_age_years, driver_age, reaction_time_sec, driver_experience_level, alcohol_influence, seatbelt_worn, speed_kmh, acceleration_ms2, traffic_density
+Features kept (14): latitude, longitude, temperature_celsius, speed_limit_zone, visibility_km, month, road_quality, weather_condition, road_surface, junction_type, light_condition, time_of_day, vehicle_type, road_class
+Duplicates removed: 0 | rows after cleaning: 10,000,000
+Missing cells to impute: 0
+
+Train: 8,000,000 rows | Test: 2,000,000 rows
+Train classes:
+                rows  share_%
+No_Accident  5952881    74.41
+Minor        1384341    17.30
+Major         662778     8.28
+Test classes:
+                rows  share_%
+No_Accident  1488220    74.41
+Minor         346085    17.30
+Major         165695     8.28
+
+Encoded columns (37): latitude, longitude, temperature_celsius, speed_limit_zone, visibility_km, month_sin, month_cos, road_quality, weather_condition_Clear, weather_condition_Rain, weather_condition_Fog, weather_condition_Storm, road_surface_Dry, road_surface_Wet, road_surface_Icy, road_surface_Damaged, junction_type_None, junction_type_T-Junction, junction_type_Crossroad, junction_type_Roundabout, light_condition_Daylight, light_condition_Dusk_Dawn, light_condition_Dark_Lit, light_condition_Dark_Unlit, time_of_day_Morning, time_of_day_Afternoon, time_of_day_Evening, time_of_day_Night, vehicle_type_Car, vehicle_type_Truck, vehicle_type_Motorcycle, vehicle_type_Bus, vehicle_type_Van, road_class_motorway, road_class_primary, road_class_secondary, road_class_residential
+saved X_train.parquet (107.2 MB)
+saved y_train.parquet (2.1 MB)
+saved X_test.parquet (26.8 MB)
+saved y_test.parquet (0.5 MB)
+Total time: 1.1 min
