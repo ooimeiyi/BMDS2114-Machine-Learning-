@@ -4,7 +4,7 @@ Streamlit UI for BDRoadRisk accident severity prediction.
 Run (from this folder, after preprocessing_full.py and the model scripts have run):
     streamlit run UI.py
 
-Sidebar : model selection (Random Forest / XGBoost)
+Sidebar : model selection (Logistic Regression / Random Forest / XGBoost)
 Tab 1   : Prediction  - enter the 14 input features, press Predict, see the predicted severity
           and an animation (crash for Major, safe driving otherwise) of the selected vehicle type
 Tab 2   : Model comparison - accuracy, precision, recall, F1 of the models (overall, per class, per stage)
@@ -32,6 +32,11 @@ from preprocessing import CSV_PATH, FEATURES, NOMINAL, ORDINAL, TARGET, TARGET_M
 HERE = Path(__file__).resolve().parent
 PRE_PATH = HERE / "data" / "processed" / "preprocessor.joblib"
 MODELS = {
+    "Logistic Regression": {
+        "model": HERE / "results" / "logistic_regression" / "lr_baseline.joblib",
+        "summary": HERE / "results" / "logistic_regression" / "lr_results_summary.csv",
+        "per_class": HERE / "results" / "logistic_regression" / "lr_per_class.csv",
+    },
     "Random Forest": {
         "model": HERE / "results" / "random_forest_full" / "rf_fine_tuned.joblib",
         "summary": HERE / "results" / "random_forest_full" / "rf_results_summary.csv",
@@ -81,6 +86,15 @@ def load_model(path):
 st.sidebar.header("Model")
 model_name = st.sidebar.radio("Choose a model", list(MODELS))
 st.sidebar.caption("Used on the Prediction, Major scenarios and Feature signal tabs.")
+comparison_only = st.session_state.get("comparison_only", False)
+if comparison_only:
+    if st.sidebar.button("Back to model workspace", key="close_model_comparison"):
+        st.session_state["comparison_only"] = False
+        st.rerun()
+else:
+    if st.sidebar.button("Compare selected model", type="primary", key="open_model_comparison"):
+        st.session_state["comparison_only"] = True
+        st.rerun()
 
 pre = load_preprocessor()
 model = load_model(str(MODELS[model_name]["model"]))
@@ -88,8 +102,9 @@ model_file = MODELS[model_name]["model"]
 model_mtime = model_file.stat().st_mtime if model_file.exists() else 0.0
 
 st.title("🚦 BDRoadRisk - Accident Severity")
-tab_predict, tab_compare, tab_eda, tab_major, tab_signal = st.tabs(
-    ["Prediction", "Model comparison", "EDA", "Major scenarios", "Feature signal"])
+if not comparison_only:
+    tab_predict, tab_compare, tab_major, tab_signal = st.tabs(
+        ["Prediction", "Model comparison", "Major scenarios", "Feature signal"])
 
 
 # ----------------------------------------------------------------------------
@@ -113,18 +128,6 @@ def probability_chart(df):
         scale=alt.Scale(domain=list(CLASS_COLORS), range=list(CLASS_COLORS.values()))))
     labels = base.mark_text(dy=-8, fontSize=13).encode(text=alt.Text("Probability:Q", format=".1%"))
     return (bars + labels).properties(width=460, height=300)
-
-
-def comparison_chart(table):
-    long = table[METRICS].reset_index(names="Model").melt(
-        id_vars="Model", var_name="Metric", value_name="Value")
-    base = alt.Chart(long).encode(
-        x=alt.X("Metric:N", sort=METRICS, title=None, axis=alt.Axis(labelAngle=0)),
-        xOffset="Model:N",
-        y=alt.Y("Value:Q", scale=alt.Scale(domain=[0, 1]), title=None))
-    bars = base.mark_bar().encode(color=alt.Color("Model:N", title=None))
-    labels = base.mark_text(dy=-8, fontSize=11).encode(text=alt.Text("Value:Q", format=".3f"))
-    return (bars + labels).properties(width=560, height=320)
 
 
 def hbar(df, cat, val, color, fmt, width=460):
@@ -492,22 +495,106 @@ def stage_chart(summaries, metric):
     return (bars + labels).properties(width=440, height=300)
 
 
-def per_class_chart(per_class, metric):
-    """One metric for each severity class, final model of every algorithm."""
-    long = pd.concat([df[[metric]].reset_index(names="Class").rename(columns={metric: "Value"}).assign(Model=name)
-                      for name, df in per_class.items()])
-    base = alt.Chart(long).encode(x=alt.X("Class:N", sort=CLASS_ORDER, title=None, axis=alt.Axis(labelAngle=0)),
-                                  xOffset="Model:N", y=alt.Y("Value:Q", scale=alt.Scale(domain=[0, 1]), title=None))
-    bars = base.mark_bar().encode(color=alt.Color("Model:N", title=None))
-    labels = base.mark_text(dy=-8, fontSize=11).encode(text=alt.Text("Value:Q", format=".3f"))
-    return (bars + labels).properties(width=440, height=300)
+def per_class_stage_chart(path, metric):
+    """Compare one selected model's per-class metric across its saved stages."""
+    frame = pd.read_csv(path, index_col=[0, 1])
+    frame.index.names = ["Stage", "Class"]
+    long = frame.reset_index()[["Stage", "Class", metric]]
+    base = alt.Chart(long).encode(
+        x=alt.X("Class:N", sort=CLASS_ORDER, title=None, axis=alt.Axis(labelAngle=0)),
+        xOffset="Stage:N",
+        y=alt.Y(f"{metric}:Q", scale=alt.Scale(domain=[0, 1]), title=None))
+    bars = base.mark_bar().encode(color=alt.Color("Stage:N", title="Training stage"))
+    labels = base.mark_text(dy=-8, fontSize=10).encode(text=alt.Text(f"{metric}:Q", format=".3f"))
+    return (bars + labels).properties(width=560, height=340)
 
 
-def final_per_class(path):
-    """Per-class table (index = class) of the fine-tuned model from a *_per_class.csv file."""
-    pc = pd.read_csv(path, index_col=[0, 1])
-    stages = list(dict.fromkeys(pc.index.get_level_values(0)))
-    return pc.xs("Fine-tuned" if "Fine-tuned" in stages else stages[-1], level=0)
+def render_model_comparison():
+    st.subheader(f"{model_name}: model comparison")
+    st.caption("Compare this model's baseline with its tuned and fine-tuned stages. "
+               "Test-set precision, recall and F1 are macro averages over the three classes.")
+    paths = MODELS[model_name]
+    if not paths["summary"].exists():
+        st.info(f"No saved results for {model_name} yet. Train it to create its result files.")
+        return
+
+    selected_summary = pd.read_csv(paths["summary"])
+    if model_name == "Logistic Regression":
+        st.caption("Logistic regression is the baseline model, so it has no tuning or fine-tuning stages.")
+    stage_cols = [c for c in ["Model"] + METRICS + ["F1 weighted", "ROC AUC", "CV F1"]
+                  if c in selected_summary.columns]
+    st.dataframe(selected_summary[stage_cols].round(4), width="stretch", hide_index=True)
+    metric = st.radio("Metric to inspect", ["F1", "Precision", "Recall", "Accuracy"],
+                      horizontal=True, key="cmp_metric")
+    st.markdown(f"### {metric} by training stage - {model_name}")
+    st.altair_chart(stage_chart({model_name: selected_summary}, metric))
+
+    if paths["per_class"].exists():
+        st.markdown(f"### {metric} by class and training stage")
+        st.altair_chart(per_class_stage_chart(paths["per_class"], metric))
+        with st.expander("Show per-class scores for every stage"):
+            st.dataframe(pd.read_csv(paths["per_class"], index_col=[0, 1]).round(4),
+                         width="stretch")
+
+
+def render_eda():
+    st.subheader("Exploratory data analysis")
+    if not EDA_PATH.exists():
+        st.info(f"The EDA charts use a random {EDA_FRAC:.0%} sample of `{CSV_PATH.name}`. "
+                "Building it reads the whole CSV once (a few minutes) and is saved for next time.")
+        if not CSV_PATH.exists():
+            st.error(f"Raw data not found: `{CSV_PATH}`.")
+        elif st.button("Build EDA sample"):
+            with st.spinner("Reading the CSV in chunks..."):
+                build_eda_sample()
+            st.rerun()
+        return
+
+    eda = load_eda(EDA_PATH.stat().st_mtime)
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Rows in the sample", f"{len(eda):,}")
+    m2.metric("Features", len(ALL_FEATURES))
+    m3.metric("Major share", f"{eda['Major'].mean():.1%}")
+    m4.metric("Missing cells", f"{int(eda[ALL_FEATURES].isna().sum().sum()):,}")
+    st.caption(f"Based on a random {EDA_FRAC:.0%} sample of the raw data. "
+               f"Only the {len(ALL_FEATURES)} features used by the models are shown.")
+
+    st.markdown("**Class balance** - the target is imbalanced, so accuracy alone is misleading")
+    st.altair_chart(class_balance_chart(eda))
+
+    st.markdown("**Numeric features**")
+    feat = st.selectbox("Feature", list(SAMPLE_RANGES), key="eda_num")
+    c1, c2 = st.columns(2)
+    chart_counts, chart_share = numeric_charts(eda, feat)
+    c1.altair_chart(chart_counts)
+    c2.altair_chart(chart_share)
+
+    st.markdown("**Categorical features**")
+    feat = st.selectbox("Feature", list(CAT_LEVELS) + list(CATEGORICAL_NUM), key="eda_cat")
+    c1, c2 = st.columns(2)
+    chart_counts, chart_share = category_charts(eda, feat)
+    c1.altair_chart(chart_counts)
+    c2.altair_chart(chart_share)
+
+    st.markdown("**Actual Major rate** - conditions where Major is most common in the data "
+                f"(overall rate {eda['Major'].mean():.1%}; groups under 200 rows are left out)")
+    rates = major_rate_table(eda).nlargest(12, "Major rate")
+    st.altair_chart(hbar(rates, "Condition", "Major rate", "#d64545", ".1%", width=560))
+
+    st.markdown("**Correlation** between the numeric features and Major (1 = Major, 0 = not Major)")
+    st.altair_chart(correlation_heatmap(eda))
+
+    with st.expander("Numeric summary statistics"):
+        st.dataframe(eda[list(SAMPLE_RANGES) + list(CATEGORICAL_NUM)].describe().T.round(3), width="stretch")
+
+
+if comparison_only:
+    compare_tab, eda_tab = st.tabs(["Compare results", "Show EDA"])
+    with compare_tab:
+        render_model_comparison()
+    with eda_tab:
+        render_eda()
+    st.stop()
 
 
 with tab_predict:
@@ -536,7 +623,7 @@ with tab_predict:
     row.update({
         "weather_condition": pick(c3, "Weather condition", NOMINAL["weather_condition"]),
         "light_condition": pick(c3, "Light condition", NOMINAL["light_condition"]),
-        "visibility_km": c3.number_input("Visibility (km)", 0.0, 100.0, 10.0, step=0.5),
+        "visibility_km": c3.number_input("Visibility (km)", 0.0, 100.0, 5.0, step=0.5),
         "temperature_celsius": c3.number_input("Temperature (°C)", -20.0, 60.0, 28.0, step=0.5),
         "vehicle_type": pick(c3, "Vehicle type", NOMINAL["vehicle_type"]),
     })
@@ -547,7 +634,9 @@ with tab_predict:
     if pre is None:
         st.error(f"Preprocessor not found: `{PRE_PATH}`. Run preprocessing_full.py first.")
     elif model is None:
-        train_command = "python XGB.py" if model_name == "XGBoost" else "python RandomForest.py"
+        train_command = {"Logistic Regression": "python LogisticRegression.py",
+                         "XGBoost": "python XGB.py",
+                         "Random Forest": "python RandomForest.py"}[model_name]
         st.warning(f"{model_name} model not found: `{MODELS[model_name]['model']}`. "
                    f"Run `{train_command}` after preprocessing.py, or pick another model in the sidebar.")
     else:
@@ -589,51 +678,7 @@ with tab_predict:
 # Tab 2: model comparison
 # ----------------------------------------------------------------------------
 with tab_compare:
-    st.subheader("Test-set results")
-    st.caption("Precision, recall and F1 are macro averages over the 3 classes. "
-               "Each model's final (fine-tuned) version is compared.")
-
-    summaries = {}
-    for name, paths in MODELS.items():
-        if paths["summary"].exists():
-            summaries[name] = pd.read_csv(paths["summary"])
-        else:
-            st.info(f"{name}: no results yet (expected `{paths['summary']}`).")
-
-    if summaries:
-        final = {}
-        for name, df in summaries.items():
-            pick_row = df[df["Model"] == "Fine-tuned"]
-            final[name] = (pick_row if len(pick_row) else df.tail(1)).iloc[0]
-        table = pd.DataFrame(final).T.drop(columns="Model")
-        cols = [c for c in METRICS + ["F1 weighted", "ROC AUC"] if c in table.columns]
-        table = table[cols].astype(float)
-
-        st.dataframe(table.style.format("{:.4f}").highlight_max(axis=0), width="stretch")
-        st.altair_chart(comparison_chart(table))
-
-        st.markdown("**Compare in more detail**")
-        metric = st.radio("Metric", ["F1", "Precision", "Recall", "Accuracy"], horizontal=True, key="cmp_metric")
-        left, right = st.columns(2)
-        left.markdown(f"{metric} by tuning stage")
-        left.altair_chart(stage_chart(summaries, metric))
-        right.markdown(f"{metric} per severity class (final models)")
-        per_class = {name: final_per_class(MODELS[name]["per_class"])
-                     for name in summaries if MODELS[name]["per_class"].exists()}
-        if metric == "Accuracy":
-            right.info("Accuracy is an overall number; choose F1, Precision or Recall to compare per class.")
-        elif per_class:
-            right.altair_chart(per_class_chart(per_class, metric))
-        else:
-            right.info("No per-class results found yet.")
-
-        for name, df in summaries.items():
-            with st.expander(f"{name}: all stages and per-class results"):
-                st.dataframe(df.round(4), width="stretch", hide_index=True)
-                pc = MODELS[name]["per_class"]
-                if pc.exists():
-                    st.markdown("Per class")
-                    st.dataframe(pd.read_csv(pc, index_col=[0, 1]), width="stretch")
+    render_model_comparison()
 
 
 # ----------------------------------------------------------------------------
@@ -725,53 +770,3 @@ with tab_signal:
 
 
 # ----------------------------------------------------------------------------
-# Tab 3: EDA (exploratory data analysis of the raw data)
-# ----------------------------------------------------------------------------
-with tab_eda:
-    st.subheader("Exploratory data analysis")
-    if not EDA_PATH.exists():
-        st.info(f"The EDA charts use a random {EDA_FRAC:.0%} sample of `{CSV_PATH.name}`. "
-                "Building it reads the whole CSV once (a few minutes) and is saved for next time.")
-        if not CSV_PATH.exists():
-            st.error(f"Raw data not found: `{CSV_PATH}`.")
-        elif st.button("Build EDA sample"):
-            with st.spinner("Reading the CSV in chunks..."):
-                build_eda_sample()
-            st.rerun()
-    else:
-        eda = load_eda(EDA_PATH.stat().st_mtime)
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Rows in the sample", f"{len(eda):,}")
-        m2.metric("Features", len(ALL_FEATURES))
-        m3.metric("Major share", f"{eda['Major'].mean():.1%}")
-        m4.metric("Missing cells", f"{int(eda[ALL_FEATURES].isna().sum().sum()):,}")
-        st.caption(f"Based on a random {EDA_FRAC:.0%} sample of the raw data. "
-                   f"Only the {len(ALL_FEATURES)} features used by the models are shown.")
-
-        st.markdown("**Class balance** - the target is imbalanced, so accuracy alone is misleading")
-        st.altair_chart(class_balance_chart(eda))
-
-        st.markdown("**Numeric features**")
-        feat = st.selectbox("Feature", list(SAMPLE_RANGES), key="eda_num")
-        c1, c2 = st.columns(2)
-        chart_counts, chart_share = numeric_charts(eda, feat)
-        c1.altair_chart(chart_counts)
-        c2.altair_chart(chart_share)
-
-        st.markdown("**Categorical features**")
-        feat = st.selectbox("Feature", list(CAT_LEVELS) + list(CATEGORICAL_NUM), key="eda_cat")
-        c1, c2 = st.columns(2)
-        chart_counts, chart_share = category_charts(eda, feat)
-        c1.altair_chart(chart_counts)
-        c2.altair_chart(chart_share)
-
-        st.markdown("**Actual Major rate** - conditions where Major is most common in the data "
-                    f"(overall rate {eda['Major'].mean():.1%}; groups under 200 rows are left out)")
-        rates = major_rate_table(eda).nlargest(12, "Major rate")
-        st.altair_chart(hbar(rates, "Condition", "Major rate", "#d64545", ".1%", width=560))
-
-        st.markdown("**Correlation** between the numeric features and Major (1 = Major, 0 = not Major)")
-        st.altair_chart(correlation_heatmap(eda))
-
-        with st.expander("Numeric summary statistics"):
-            st.dataframe(eda[list(SAMPLE_RANGES) + list(CATEGORICAL_NUM)].describe().T.round(3), width="stretch")
