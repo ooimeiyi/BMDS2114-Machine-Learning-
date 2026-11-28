@@ -84,13 +84,9 @@ def load_model(path):
 # Sidebar: model selection
 # ----------------------------------------------------------------------------
 comparison_only = st.session_state.get("comparison_only", False)
-if comparison_only:
-    model_name = list(MODELS)[0]
-    st.sidebar.caption("Comparing the final saved results for all models.")
-else:
-    st.sidebar.header("Model")
-    model_name = st.sidebar.radio("Choose a model", list(MODELS))
-    st.sidebar.caption("Used on the Prediction, Major scenarios and Feature signal tabs.")
+st.sidebar.header("Model")
+model_name = st.sidebar.radio("Choose a model", list(MODELS))
+st.sidebar.caption("Select a model for prediction or comparison.")
 if comparison_only:
     if st.sidebar.button("Back to model workspace", key="close_model_comparison"):
         st.session_state["comparison_only"] = False
@@ -487,20 +483,52 @@ def correlation_heatmap(df):
 
 
 # ---- model comparison helpers ------------------------------------------------
-def comparison_chart(table):
+def stage_chart(summary, metric):
+    frame = summary[["Model", metric]].rename(columns={"Model": "Stage", metric: "Value"})
+    order = frame["Stage"].tolist()
+    base = alt.Chart(frame).encode(
+        x=alt.X("Stage:N", sort=order, title=None, axis=alt.Axis(labelAngle=0)),
+        y=alt.Y("Value:Q", scale=alt.Scale(domain=[0, 1]), title=None))
+    bars = base.mark_bar().encode(color=alt.Color("Stage:N", title="Training stage"))
+    labels = base.mark_text(dy=-8, fontSize=11).encode(text=alt.Text("Value:Q", format=".3f"))
+    return (bars + labels).properties(width=560, height=320)
+
+
+def per_class_stage_chart(path, metric):
+    frame = pd.read_csv(path, index_col=[0, 1])
+    frame.index.names = ["Stage", "Class"]
+    long = frame.reset_index()[["Stage", "Class", metric]]
+    base = alt.Chart(long).encode(
+        x=alt.X("Class:N", sort=CLASS_ORDER, title=None, axis=alt.Axis(labelAngle=0)),
+        xOffset="Stage:N", y=alt.Y(f"{metric}:Q", scale=alt.Scale(domain=[0, 1]), title=None))
+    bars = base.mark_bar().encode(color=alt.Color("Stage:N", title="Training stage"))
+    labels = base.mark_text(dy=-8, fontSize=10).encode(text=alt.Text(f"{metric}:Q", format=".3f"))
+    return (bars + labels).properties(width=560, height=340)
+
+
+def final_per_class(path):
+    frame = pd.read_csv(path, index_col=[0, 1])
+    stages = list(dict.fromkeys(frame.index.get_level_values(0)))
+    final_stage = "Fine-tuned" if "Fine-tuned" in stages else "Baseline" if "Baseline" in stages else stages[-1]
+    return frame.xs(final_stage, level=0)
+
+
+def final_models_chart(table):
     long = table[METRICS].reset_index(names="Model").melt(
         id_vars="Model", var_name="Metric", value_name="Value")
     base = alt.Chart(long).encode(
         x=alt.X("Metric:N", sort=METRICS, title=None, axis=alt.Axis(labelAngle=0)),
         xOffset="Model:N", y=alt.Y("Value:Q", scale=alt.Scale(domain=[0, 1]), title=None))
     bars = base.mark_bar().encode(color=alt.Color("Model:N", title=None))
-    labels = base.mark_text(dy=-8, fontSize=11).encode(text=alt.Text("Value:Q", format=".3f"))
-    return (bars + labels).properties(width=560, height=320)
+    labels = base.mark_text(dy=-8, fontSize=10).encode(text=alt.Text("Value:Q", format=".3f"))
+    return (bars + labels).properties(width=560, height=340)
 
 
-def per_class_chart(per_class, metric):
-    long = pd.concat([df[[metric]].reset_index(names="Class").rename(columns={metric: "Value"}).assign(Model=name)
-                      for name, df in per_class.items()])
+def final_per_class_chart(per_class, metric):
+    long = pd.concat([
+        frame[[metric]].reset_index(names="Class").rename(columns={metric: "Value"}).assign(Model=name)
+        for name, frame in per_class.items()
+    ])
     base = alt.Chart(long).encode(
         x=alt.X("Class:N", sort=CLASS_ORDER, title=None, axis=alt.Axis(labelAngle=0)),
         xOffset="Model:N", y=alt.Y("Value:Q", scale=alt.Scale(domain=[0, 1]), title=None))
@@ -509,51 +537,68 @@ def per_class_chart(per_class, metric):
     return (bars + labels).properties(width=560, height=340)
 
 
-def final_per_class(path):
-    """Read the per-class metrics from a model's final saved stage."""
-    frame = pd.read_csv(path, index_col=[0, 1])
-    stages = list(dict.fromkeys(frame.index.get_level_values(0)))
-    final_stage = "Fine-tuned" if "Fine-tuned" in stages else "Baseline" if "Baseline" in stages else stages[-1]
-    return frame.xs(final_stage, level=0)
-
-
 def render_model_comparison():
+    st.subheader(f"{model_name}: baseline vs tuning")
+    st.caption("Only this model's training stages are shown. Precision, recall and F1 are macro averages.")
+    paths = MODELS[model_name]
+    if not paths["summary"].exists():
+        st.info(f"No saved results for {model_name} yet. Train it to create its result files.")
+        return
+
+    summary = pd.read_csv(paths["summary"])
+    if model_name == "Logistic Regression (Baseline)":
+        st.caption("Logistic Regression has a baseline result only; it has no tuning stages.")
+    stage_cols = [c for c in ["Model"] + METRICS + ["F1 weighted", "ROC AUC", "CV F1"]
+                  if c in summary.columns]
+    st.dataframe(summary[stage_cols].round(4), width="stretch", hide_index=True)
+    metric = st.radio("Metric to inspect", ["F1", "Precision", "Recall", "Accuracy"],
+                      horizontal=True, key="cmp_metric")
+    st.markdown(f"### {metric} by training stage - {model_name}")
+    st.altair_chart(stage_chart(summary, metric))
+    if paths["per_class"].exists() and metric != "Accuracy":
+        st.markdown(f"### {metric} by class and training stage")
+        st.altair_chart(per_class_stage_chart(paths["per_class"], metric))
+    elif metric == "Accuracy":
+        st.info("Accuracy is an overall metric; select F1, precision, or recall for class-level results.")
+
+
+def render_all_models_comparison():
     st.subheader("Final results: all models")
     st.caption("Random Forest and XGBoost use their fine-tuned results; Logistic Regression uses its baseline. "
                "Precision, recall and F1 are macro averages over the three classes.")
     summaries = {name: pd.read_csv(paths["summary"])
                  for name, paths in MODELS.items() if paths["summary"].exists()}
     if not summaries:
-        st.info("No model results are available yet. Train a model to create its result files.")
+        st.info("No model results are available yet. Train models to create their result files.")
         return
 
-    final_rows, final_stage_names, per_class = {}, {}, {}
-    for name, df in summaries.items():
-        selected = df[df["Model"] == "Fine-tuned"]
-        if selected.empty:
-            selected = df[df["Model"] == "Baseline"]
-        if selected.empty:
-            selected = df.tail(1)
-        final_stage_names[name] = selected.iloc[-1]["Model"]
-        final_rows[name] = selected.iloc[-1]
-        pc_path = MODELS[name]["per_class"]
-        if pc_path.exists():
-            per_class[name] = final_per_class(pc_path)
+    final_rows, per_class = {}, {}
+    for name, summary in summaries.items():
+        chosen = summary[summary["Model"] == "Fine-tuned"]
+        if chosen.empty:
+            chosen = summary[summary["Model"] == "Baseline"]
+        if chosen.empty:
+            chosen = summary.tail(1)
+        final_rows[name] = chosen.iloc[-1]
+        per_class_path = MODELS[name]["per_class"]
+        if per_class_path.exists():
+            per_class[name] = final_per_class(per_class_path)
 
-    result_table = pd.DataFrame(final_rows).T
-    display_cols = [c for c in METRICS + ["F1 weighted", "ROC AUC"] if c in result_table.columns]
-    result_table = result_table[display_cols].astype(float)
-    result_table.insert(0, "Final stage", pd.Series(final_stage_names))
-    number_format = {column: "{:.4f}" for column in display_cols}
-    st.dataframe(result_table.style.format(number_format).highlight_max(axis=0, subset=display_cols),
-                 width="stretch")
-    st.altair_chart(comparison_chart(result_table))
+    results = pd.DataFrame(final_rows).T
+    metric_cols = [column for column in METRICS + ["F1 weighted", "ROC AUC"]
+                   if column in results.columns]
+    results = results[metric_cols].astype(float)
+    st.dataframe(results.style.format({column: "{:.4f}" for column in metric_cols})
+                 .highlight_max(axis=0, subset=metric_cols), width="stretch")
+    st.altair_chart(final_models_chart(results))
 
-    metric = st.radio("Metric to inspect", ["F1", "Precision", "Recall", "Accuracy"],
-                      horizontal=True, key="cmp_metric")
+    metric = st.radio("Per-class metric", ["F1", "Precision", "Recall", "Accuracy"],
+                      horizontal=True, key="all_model_metric")
     if metric != "Accuracy" and per_class:
         st.markdown(f"### Final {metric} by severity class")
-        st.altair_chart(per_class_chart(per_class, metric))
+        st.altair_chart(final_per_class_chart(per_class, metric))
+    elif metric == "Accuracy":
+        st.info("Accuracy is an overall metric; choose F1, precision, or recall for class-level results.")
 
 
 def render_eda():
@@ -610,7 +655,7 @@ def render_eda():
 if comparison_only:
     compare_tab, eda_tab = st.tabs(["Compare results", "Show EDA"])
     with compare_tab:
-        render_model_comparison()
+        render_all_models_comparison()
     with eda_tab:
         render_eda()
     st.stop()
@@ -653,7 +698,7 @@ with tab_predict:
     if pre is None:
         st.error(f"Preprocessor not found: `{PRE_PATH}`. Run preprocessing_full.py first.")
     elif model is None:
-        train_command = {"Logistic Regression": "python LogisticRegression.py",
+        train_command = {"Logistic Regression (Baseline)": "python LogisticRegression.py",
                          "XGBoost": "python XGB.py",
                          "Random Forest": "python RandomForest.py"}[model_name]
         st.warning(f"{model_name} model not found: `{MODELS[model_name]['model']}`. "
