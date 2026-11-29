@@ -1,14 +1,21 @@
 # BMDS2114 Machine Learning
 
-## Logistic regression baseline
+The project predicts one of three `accident_severity` classes using the shared split and preprocessing in `preprocessing.py`.
 
-`accident_severity` has three categories (`no_accident`, `minor`, `major`), so this is a classification problem. Ordinary linear regression is not an appropriate baseline because it predicts unbounded numeric values instead of class probabilities. Use **multinomial logistic regression**, a linear classifier that predicts probabilities for all three classes.
+## Models
 
-The baseline uses the existing train/test split and encoded, scaled features from `preprocessing.py`. It fits on a stratified sample of up to 500,000 training rows to keep runtime manageable, then evaluates on the full untouched test set. Macro precision, recall, and F1 give equal weight to each severity class despite the class imbalance.
+- `KNN.py`: distance based baseline. Exact neighbor search uses 25,000 stratified training rows and evaluates on a stratified 10,000 row sample of the held out test set. Its report records the sample sizes.
+- `RandomForest.py`: baseline, randomized search, and fine tuning.
+- `XGB.py`: baseline, randomized search, and fine tuning.
+
+Preprocessing standardizes numeric features and encodes categorical inputs. The current feature set includes visibility and junction type. The dataset description says these are partly severity conditioned, so interpret scores accordingly if the intended use is prediction before an accident.
 
 ```powershell
-python LogisticRegression.py
+python preprocessing.py
+python KNN.py
+python RandomForest.py
+python XGB.py
 streamlit run UI.py
 ```
 
-The model and evaluation files are written to `results/logistic_regression/`. In the Streamlit app, select **Logistic Regression** to use or compare the baseline with Random Forest and XGBoost.
+The Streamlit app compares available model results and supports predictions. Model outputs are saved under `results/`.
