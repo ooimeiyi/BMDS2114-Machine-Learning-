@@ -1,11 +1,11 @@
 """
 Streamlit UI for BDRoadRisk accident severity prediction.
 
-Run (from this folder, after preprocessing_full.py and the model scripts have run):
+Run preprocessing.py and the model scripts first, then launch this app with:
     streamlit run UI.py
 
-Sidebar : model selection (Logistic Regression / Random Forest / XGBoost)
-Tab 1   : Prediction  - enter the 14 input features, press Predict, see the predicted severity
+Sidebar : model selection (KNN / Random Forest / XGBoost)
+Tab 1   : Prediction  - enter the 14 model input features and see the predicted severity
           and an animation (crash for Major, safe driving otherwise) of the selected vehicle type
 Tab 2   : Model comparison - accuracy, precision, recall, F1 of the models (overall, per class, per stage)
 Tab 3   : EDA - exploratory charts of the raw data (built from a random sample of the CSV)
@@ -32,10 +32,10 @@ from preprocessing import CSV_PATH, FEATURES, NOMINAL, ORDINAL, TARGET, TARGET_M
 HERE = Path(__file__).resolve().parent
 PRE_PATH = HERE / "data" / "processed" / "preprocessor.joblib"
 MODELS = {
-    "Logistic Regression (Baseline)": {
-        "model": HERE / "results" / "logistic_regression" / "lr_baseline.joblib",
-        "summary": HERE / "results" / "logistic_regression" / "lr_results_summary.csv",
-        "per_class": HERE / "results" / "logistic_regression" / "lr_per_class.csv",
+    "KNN (Baseline)": {
+        "model": HERE / "results" / "knn" / "knn_baseline.joblib",
+        "summary": HERE / "results" / "knn" / "knn_results_summary.csv",
+        "per_class": HERE / "results" / "knn" / "knn_per_class.csv",
     },
     "Random Forest": {
         "model": HERE / "results" / "random_forest_full" / "rf_fine_tuned.joblib",
@@ -546,8 +546,10 @@ def render_model_comparison():
         return
 
     summary = pd.read_csv(paths["summary"])
-    if model_name == "Logistic Regression (Baseline)":
-        st.caption("Logistic Regression has a baseline result only; it has no tuning stages.")
+    if model_name == "KNN (Baseline)":
+        st.caption(f"{model_name} has a baseline result only; it has no tuning stages.")
+    if model_name == "KNN (Baseline)":
+        st.caption("KNN scores use a stratified sample of the held-out test split because exact neighbor search is costly.")
     stage_cols = [c for c in ["Model"] + METRICS + ["F1 weighted", "ROC AUC", "CV F1"]
                   if c in summary.columns]
     st.dataframe(summary[stage_cols].round(4), width="stretch", hide_index=True)
@@ -564,8 +566,8 @@ def render_model_comparison():
 
 def render_all_models_comparison():
     st.subheader("Final results: all models")
-    st.caption("Random Forest and XGBoost use their fine-tuned results; Logistic Regression uses its baseline. "
-               "Precision, recall and F1 are macro averages over the three classes.")
+    st.caption("Random Forest and XGBoost use fine-tuned results; KNN uses its baseline result. "
+               "KNN is evaluated on a stratified test sample. Precision, recall and F1 are macro averages.")
     summaries = {name: pd.read_csv(paths["summary"])
                  for name, paths in MODELS.items() if paths["summary"].exists()}
     if not summaries:
@@ -696,9 +698,9 @@ with tab_predict:
     st.subheader("Prediction")
 
     if pre is None:
-        st.error(f"Preprocessor not found: `{PRE_PATH}`. Run preprocessing_full.py first.")
+        st.error(f"Preprocessor not found: `{PRE_PATH}`. Run preprocessing.py first.")
     elif model is None:
-        train_command = {"Logistic Regression (Baseline)": "python LogisticRegression.py",
+        train_command = {"KNN (Baseline)": "python KNN.py",
                          "XGBoost": "python XGB.py",
                          "Random Forest": "python RandomForest.py"}[model_name]
         st.warning(f"{model_name} model not found: `{MODELS[model_name]['model']}`. "
