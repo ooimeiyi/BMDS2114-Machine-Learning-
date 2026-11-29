@@ -29,8 +29,8 @@ TUNE_ROWS = 100_000
 FINAL_ROWS = 500_000
 TEST_BATCH_ROWS = 100_000
 CV_FOLDS = 3
-N_ITER = 8
-FINE_ITER = 6
+N_ITER = 16
+FINE_ITER = 12
 LABELS = [0, 1, 2]
 NAMES = [TARGET_NAMES[i] for i in LABELS]
 SCORING = {"accuracy": "accuracy", "precision_macro": "precision_macro",
@@ -39,13 +39,17 @@ BASELINE_PARAMS = {"n_estimators": 250, "max_depth": 6, "learning_rate": 0.08,
                    "min_child_weight": 5, "subsample": 0.8,
                    "colsample_bytree": 0.8, "reg_lambda": 2.0}
 PARAM_DISTRIBUTIONS = {
-    "n_estimators": [150, 250, 350],
-    "max_depth": [4, 6, 8],
-    "learning_rate": [0.03, 0.05, 0.08, 0.1],
-    "min_child_weight": [1, 5, 10, 20],
-    "subsample": [0.7, 0.8, 0.9],
-    "colsample_bytree": [0.7, 0.8, 0.9],
-    "reg_lambda": [1.0, 2.0, 5.0],
+    # Cover both simpler trees (which can generalize better on this noisy data)
+    # and more expressive trees, along with XGBoost's split/leaf regularizers.
+    "n_estimators": [150, 250, 350, 500],
+    "max_depth": [3, 4, 5, 6, 8],
+    "learning_rate": [0.02, 0.03, 0.05, 0.08, 0.1],
+    "min_child_weight": [1, 3, 5, 10, 20],
+    "subsample": [0.65, 0.75, 0.85, 1.0],
+    "colsample_bytree": [0.6, 0.75, 0.9, 1.0],
+    "gamma": [0, 0.1, 0.3, 0.7, 1.5],
+    "reg_alpha": [0, 0.01, 0.1, 1.0],
+    "reg_lambda": [0.5, 1.0, 2.0, 5.0, 10.0],
 }
 
 
@@ -100,6 +104,8 @@ def narrow_space(params):
         "min_child_weight": sorted({max(1, params["min_child_weight"] // 2), params["min_child_weight"], params["min_child_weight"] * 2}),
         "subsample": sorted({max(0.5, params["subsample"] - 0.1), params["subsample"], min(1.0, params["subsample"] + 0.1)}),
         "colsample_bytree": sorted({max(0.5, params["colsample_bytree"] - 0.1), params["colsample_bytree"], min(1.0, params["colsample_bytree"] + 0.1)}),
+        "gamma": sorted({max(0.0, params["gamma"] * 0.5), params["gamma"], params["gamma"] * 1.5 + 0.05}),
+        "reg_alpha": sorted({max(0.0, params["reg_alpha"] * 0.5), params["reg_alpha"], params["reg_alpha"] * 2 + 0.01}),
         "reg_lambda": sorted({max(0.1, params["reg_lambda"] / 2), params["reg_lambda"], params["reg_lambda"] * 2}),
     }
 
@@ -155,6 +161,8 @@ def main():
     coarse.pop("proba")
     del search
 
+    # Search locally around the best broad-search candidate. Macro F1 is the
+    # refit metric because all three accident-severity classes matter equally.
     fine_search = RandomizedSearchCV(classifier({}), narrow_space(coarse_params),
                                      n_iter=FINE_ITER, cv=cv, scoring=SCORING,
                                      refit="f1_macro", random_state=RANDOM_STATE,
