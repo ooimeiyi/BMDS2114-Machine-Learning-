@@ -15,6 +15,7 @@ python preprocessing.py
 python KNN.py
 python RandomForest.py
 python XGB.py
+python LogisticRegression.py
 streamlit run UI.py
 ```
 
