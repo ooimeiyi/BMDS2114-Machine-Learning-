@@ -4,7 +4,7 @@ Streamlit UI for BDRoadRisk accident severity prediction.
 Run preprocessing.py and the model scripts first, then launch this app with:
     streamlit run UI.py
 
-Sidebar : model selection (KNN / Random Forest / XGBoost)
+Sidebar : model selection (KNN / Random Forest / XGBoost / MLP) and a button to compare all modelsstr
 Tab 1   : Prediction  - enter the 14 model input features and see the predicted severity
           and an animation (crash for Major, safe driving otherwise) of the selected vehicle type
 Tab 2   : Model comparison - accuracy, precision, recall, F1 of the models (overall, per class, per stage)
@@ -31,6 +31,13 @@ from preprocessing import CSV_PATH, FEATURES, NOMINAL, ORDINAL, TARGET, TARGET_M
 # ----------------------------------------------------------------------------
 HERE = Path(__file__).resolve().parent
 PRE_PATH = HERE / "data" / "processed" / "preprocessor.joblib"
+MLP_DIR = HERE / "results" / "mlp"
+MLP_STAGES = {
+    "Baseline": MLP_DIR / "baseline",
+    "Fine-tuned": MLP_DIR / "tuned",
+}
+MLP_TUNED_MODEL = MLP_STAGES["Fine-tuned"] / "final_model.joblib"
+MLP_BASELINE_MODEL = MLP_STAGES["Baseline"] / "final_model.joblib"
 MODELS = {
     "KNN (Baseline)": {
         "model": HERE / "results" / "knn" / "knn_baseline.joblib",
@@ -46,6 +53,11 @@ MODELS = {
         "model": HERE / "results" / "xgboost_full" / "xgb_fine_tuned.joblib",
         "summary": HERE / "results" / "xgboost_full" / "xgb_results_summary.csv",
         "per_class": HERE / "results" / "xgboost_full" / "xgb_per_class.csv",
+    },
+     "MLP": {
+        "model": HERE / "results" / "mlp" / "final_model.joblib",
+        "summary": HERE / "results" / "mlp" / "results_summary.csv",
+        "per_class": HERE / "results" / "mlp" / "per_class.csv",
     },
 }
 METRICS = ["Accuracy", "Precision", "Recall", "F1"]
@@ -239,7 +251,10 @@ def _wheel(cx, cy, r):
 def vehicle_svg(kind, colors):
     """A vehicle of the given type facing right (viewBox 200 x 100, wheels touch y = 88)."""
     body, accent = colors
-    lamp = '<circle cx="{x}" cy="{y}" r="3.2" fill="#ffd54a"/>'
+    lamp = (
+        '<path class="headlight-beam" d="M{x} {y} l110 -15 v34 Z"/>'
+        '<circle class="headlight-bulb" cx="{x}" cy="{y}" r="3.2" fill="#ffd54a"/>'
+    )
     if kind == "Truck":
         parts = (f'<rect x="6" y="74" width="184" height="5" fill="#444"/>'
                  f'<rect x="6" y="14" width="112" height="60" rx="3" fill="#f4f4f4" stroke="#b8b8b8" stroke-width="1.5"/>'
@@ -256,7 +271,7 @@ def vehicle_svg(kind, colors):
                  f'<path d="M96 46 Q116 34 136 46 L138 58 H100 Z" fill="{body}"/>'
                  f'<path d="M60 50 Q80 42 98 48 L96 56 H60 Z" fill="#222"/>'
                  f'<line x1="130" y1="40" x2="144" y2="38" stroke="#333" stroke-width="5" stroke-linecap="round"/>'
-                 f'<circle cx="147" cy="46" r="5" fill="#ffd54a"/>'
+                    + lamp.format(x=147, y=46) +
                  f'<line x1="84" y1="46" x2="104" y2="68" stroke="#2c3e50" stroke-width="7" stroke-linecap="round"/>'
                  f'<path d="M80 46 L88 22 Q94 17 100 22 L108 44 Z" fill="#2c3e50"/>'
                  f'<line x1="102" y1="28" x2="134" y2="40" stroke="#2c3e50" stroke-width="5" stroke-linecap="round"/>'
@@ -307,6 +322,29 @@ _STYLE = """
 html,body{margin:0;background:transparent;font-family:system-ui,-apple-system,Segoe UI,sans-serif}
 .scene{position:relative;width:640px;max-width:100%;height:230px;margin:0 auto;overflow:hidden;border-radius:14px;
   background:linear-gradient(#8ccbff,#e8f5ff 66%)}
+.scene.night {
+  background:
+    radial-gradient(circle at 12% 17%, #fff 1px, transparent 2px),
+    radial-gradient(circle at 26% 30%, #b9d6ff 1px, transparent 2px),
+    radial-gradient(circle at 42% 11%, #fff 1px, transparent 2px),
+    radial-gradient(circle at 58% 25%, #b9d6ff 1px, transparent 2px),
+    radial-gradient(circle at 85% 15%, #fff 1px, transparent 2px),
+    linear-gradient(#10182e, #314767 66%);
+}
+.night .road { background: #292e39; }
+
+.scene.evening {
+  background: linear-gradient(#514275, #d87987 38%, #ffc47d 66%);
+}
+.evening .road {background: #3d3745;}
+
+.celestial {
+  position: absolute;
+  top: 6px;
+  left: 70%;
+  font-size: 34px;
+  line-height: 1;
+}
 .stage{position:absolute;inset:0}
 .road{position:absolute;left:0;right:0;bottom:0;height:84px;background:#4a4f57}
 .road::before{content:"";position:absolute;left:0;right:0;top:0;height:4px;background:#2f3338}
@@ -320,6 +358,73 @@ html,body{margin:0;background:transparent;font-family:system-ui,-apple-system,Se
 .tag{position:absolute;left:10px;top:8px;font-size:13px;font-weight:600;color:#33475b;background:rgba(255,255,255,.75);
   padding:2px 10px;border-radius:12px;z-index:5}
 .note{position:absolute;right:10px;top:8px;font-size:13px;font-weight:700;padding:2px 10px;border-radius:12px;z-index:5}
+
+/* Weather overlays */
+.weather-rain::after,
+.weather-storm::after,
+.weather-fog::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.weather-rain::after,
+.weather-storm::after {
+  background: linear-gradient(
+    115deg, transparent 44%, rgba(225, 240, 255, .52) 50%, transparent 56%
+  ) 0 0 / 17px 29px;
+  animation: rain-fall .55s linear infinite;
+}
+
+.weather-storm::after {
+  background-color: rgba(19, 29, 51, .38);
+  background-size: 11px 20px;
+  animation-duration: .25s;
+}
+
+.weather-fog::after {
+  background: linear-gradient(
+    0deg, transparent 8%, rgba(234, 241, 246, .78) 48%, rgba(234, 241, 246, .28) 90%
+  );
+}
+
+@keyframes rain-fall {
+  to { background-position: -17px 29px; }
+}
+
+/* Dry uses the existing asphalt. Wet, icy and damaged have separate textures. */
+.surface-wet .road { background: linear-gradient(#353d49, #60788a, #394552); }
+.surface-icy .road { background: linear-gradient(#738a9b, #a9c7d8, #647e92); }
+.surface-damaged .road {
+  background: repeating-linear-gradient(
+    156deg, #45434a 0 38px, #25242a 39px 41px, #555259 42px 72px
+  );
+}
+
+/* Good uses the existing lane markings. Fair and poor show more wear. */
+.quality-fair .lane { opacity: .68; }
+.quality-poor .lane { opacity: .38; }
+.quality-poor .road::after {
+  content: "";
+  position: absolute;
+  inset: 12px 0 5px;
+  background:
+    radial-gradient(ellipse at 22% 65%, #25262a 0 15px, transparent 17px),
+    radial-gradient(ellipse at 68% 28%, #25262a 0 11px, transparent 13px),
+    radial-gradient(ellipse at 86% 73%, #25262a 0 18px, transparent 20px);
+}
+
+/* Lights move with the vehicle and flip with the oncoming vehicle. */
+.veh > svg { overflow: visible; }
+.headlight-beam { display: none; }
+.headlights .headlight-beam {
+  display: inline;
+  fill: #fff3af;
+  opacity: .30;
+}
+.headlights .headlight-bulb {fill: #fff8d2;filter: drop-shadow(0 0 4px #ffe36e);}
 """
 
 _CRASH_CSS = """
@@ -359,30 +464,91 @@ _SAFE_CSS = """
 """
 
 
-def animation_html(kind, major):
-    """Self-contained HTML: two vehicles crash (Major) or one vehicle drives safely (otherwise)."""
+def animation_html(kind, major, conditions):
+    """Render the selected road and weather with the predicted outcome."""
     kind = kind if kind in VEHICLE_COLORS else "Car"
+
+    time_of_day = conditions["time_of_day"]
+    weather = conditions["weather_condition"]
+    surface = conditions["road_surface"]
+    quality = conditions["road_quality"]
+    light = conditions["light_condition"]
+
+    night = time_of_day == "Night"
+    evening = time_of_day == "Evening"
+    headlights_on = (
+        night or evening
+        or light in {"Dusk_Dawn", "Dark_Lit", "Dark_Unlit"}
+        or weather in {"Rain", "Fog", "Storm"}
+    )
+
+    scene_classes = [
+        "scene",
+        f"weather-{weather.lower()}",
+        f"surface-{surface.lower()}",
+        f"quality-{quality.lower()}",
+    ]
+    if headlights_on:
+        scene_classes.append("headlights")
+
+    sky = ""
+    if night:
+        scene_classes.append("night")
+        if weather == "Clear":
+            sky = '<div class="celestial" aria-hidden="true">🌙</div>'
+    elif evening:
+        scene_classes.append("evening")
+        if weather == "Clear":
+            sky = '<div class="celestial" aria-hidden="true">🌅</div>'
+    elif weather == "Clear" and not major:
+        sky = '<div class="celestial" aria-hidden="true">☀️</div>'
+
+    scene_class = " ".join(scene_classes)
     mine = vehicle_svg(kind, VEHICLE_COLORS[kind])
+
     if major:
         other = vehicle_svg(kind, OTHER_COLORS)
-        puffs = "".join(f'<div class="puff" style="left:{x}px;--dy:{dy}px"></div>'
-                        for x, dy in ((292, -70), (328, -92), (362, -60)))
-        body = (f'<div class="flash"></div><div class="stage"><div class="road"><div class="lane"></div></div>'
-                f'<div class="veh vehA">{mine}</div><div class="veh vehB flip">{other}</div>{puffs}'
-                f'<div class="boom">{_boom_svg()}</div></div>'
-                f'<div class="tag">{kind}</div><div class="note">Major accident</div>')
+        puffs = "".join(
+            f'<div class="puff" style="left:{x}px;--dy:{dy}px"></div>'
+            for x, dy in ((292, -70), (328, -92), (362, -60))
+        )
+        body = (
+            '<div class="flash"></div><div class="stage">'
+            '<div class="road"><div class="lane"></div></div>'
+            f'<div class="veh vehA">{mine}</div>'
+            f'<div class="veh vehB flip">{other}</div>{puffs}'
+            f'<div class="boom">{_boom_svg()}</div></div>'
+            f'<div class="tag">{kind}</div><div class="note">Major accident</div>'
+        )
         css = _STYLE + _CRASH_CSS
     else:
+        decorations = [
+            ("🌳", 84, 54, 5, 0),
+            ("🌳", 84, 44, 5, 2.4),
+            ("🪧", 84, 30, 5, 4),
+        ]
+        if not night:
+            sky = '<div class="celestial" aria-hidden="true">☀️</div>'
+            decorations.extend([
+                ("☁️", 140, 46, 17, 3),
+                ("☁️", 168, 38, 23, 11),
+                ("☁️", 118, 34, 29, 20),
+            ])
+
         scenery = "".join(
-            f'<div class="deco" style="bottom:{b}px;font-size:{s}px;animation-duration:{d}s;animation-delay:-{dl}s">{e}</div>'
-            for e, b, s, d, dl in (("🌳", 84, 54, 5, 0), ("🌳", 84, 44, 5, 2.4), ("🪧", 84, 30, 5, 4),
-                                    ("☁️", 140, 46, 17, 3), ("☁️", 168, 38, 23, 11), ("☁️", 118, 34, 29, 20)))
-        body = (f'<div class="stage"><div class="deco" style="top:6px;left:auto;right:150px;font-size:34px;'
-                f'animation:none">☀️</div>{scenery}<div class="road"><div class="lane"></div></div>'
-                f'<div class="veh vehS">{mine}</div></div>'
-                f'<div class="tag">{kind}</div><div class="note">Safe journey ✔</div>')
+            f'<div class="deco" style="bottom:{b}px;font-size:{s}px;'
+            f'animation-duration:{d}s;animation-delay:-{delay}s">{emoji}</div>'
+            for emoji, b, s, d, delay in decorations
+        )
+        body = (
+            f'<div class="stage">{scenery}'
+            '<div class="road"><div class="lane"></div></div>'
+            f'<div class="veh vehS">{mine}</div></div>'
+            f'<div class="tag">{kind}</div><div class="note">Safe journey ✔</div>'
+        )
         css = _STYLE + _SAFE_CSS
-    return f"<style>{css}</style><div class='scene'>{body}</div>"
+
+    return f"<style>{css}</style><div class='{scene_class}'>{sky}{body}</div>"
 
 
 # ---- EDA helpers (all charts are fixed: no zoom or pan) ----------------------
@@ -483,6 +649,36 @@ def correlation_heatmap(df):
 
 
 # ---- model comparison helpers ------------------------------------------------
+def read_model_summary(name):
+    if name != "MLP":
+        path = MODELS[name]["summary"]
+        return pd.read_csv(path) if path.is_file() else pd.DataFrame()
+
+    frames = []
+    for stage, folder in MLP_STAGES.items():
+        path = folder / "results_summary.csv"
+        if path.is_file():
+            frame = pd.read_csv(path).drop(columns=["Version"], errors="ignore")
+            frames.append(frame.assign(Model=stage))
+
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+
+def read_model_per_class(name):
+    if name != "MLP":
+        path = MODELS[name]["per_class"]
+        return pd.read_csv(path, index_col=[0, 1]) if path.is_file() else pd.DataFrame()
+
+    frames = {}
+    for stage, folder in MLP_STAGES.items():
+        path = folder / "per_class.csv"
+        if path.is_file():
+            frames[stage] = pd.read_csv(path, index_col="Class").rename(
+                columns={"precision": "Precision", "recall": "Recall", "f1-score": "F1"}
+            )
+
+    return pd.concat(frames, names=["Stage", "Class"]) if frames else pd.DataFrame()
+
 def stage_chart(summary, metric):
     frame = summary[["Model", metric]].rename(columns={"Model": "Stage", metric: "Value"})
     order = frame["Stage"].tolist()
@@ -493,9 +689,7 @@ def stage_chart(summary, metric):
     labels = base.mark_text(dy=-8, fontSize=11).encode(text=alt.Text("Value:Q", format=".3f"))
     return (bars + labels).properties(width=560, height=320)
 
-
-def per_class_stage_chart(path, metric):
-    frame = pd.read_csv(path, index_col=[0, 1])
+def per_class_stage_chart(frame, metric):
     frame.index.names = ["Stage", "Class"]
     long = frame.reset_index()[["Stage", "Class", metric]]
     base = alt.Chart(long).encode(
@@ -506,8 +700,7 @@ def per_class_stage_chart(path, metric):
     return (bars + labels).properties(width=560, height=340)
 
 
-def final_per_class(path):
-    frame = pd.read_csv(path, index_col=[0, 1])
+def final_per_class(frame):
     stages = list(dict.fromkeys(frame.index.get_level_values(0)))
     final_stage = "Fine-tuned" if "Fine-tuned" in stages else "Baseline" if "Baseline" in stages else stages[-1]
     return frame.xs(final_stage, level=0)
@@ -540,12 +733,11 @@ def final_per_class_chart(per_class, metric):
 def render_model_comparison():
     st.subheader(f"{model_name}: baseline vs tuning")
     st.caption("Only this model's training stages are shown. Precision, recall and F1 are macro averages.")
-    paths = MODELS[model_name]
-    if not paths["summary"].exists():
+    summary = read_model_summary(model_name)
+    if summary.empty:
         st.info(f"No saved results for {model_name} yet. Train it to create its result files.")
         return
-
-    summary = pd.read_csv(paths["summary"])
+    
     if model_name == "KNN (Baseline)":
         st.caption(f"{model_name} has a baseline result only; it has no tuning stages.")
     if model_name == "KNN (Baseline)":
@@ -557,22 +749,24 @@ def render_model_comparison():
                       horizontal=True, key="cmp_metric")
     st.markdown(f"### {metric} by training stage - {model_name}")
     st.altair_chart(stage_chart(summary, metric))
-    if paths["per_class"].exists() and metric != "Accuracy":
-        st.markdown(f"### {metric} by class and training stage")
-        st.altair_chart(per_class_stage_chart(paths["per_class"], metric))
-    elif metric == "Accuracy":
+    if metric == "Accuracy":
         st.info("Accuracy is an overall metric; select F1, precision, or recall for class-level results.")
+    else:
+        per_class = read_model_per_class(model_name)
+        if not per_class.empty:
+            st.markdown(f"### {metric} by class and training stage")
+            st.altair_chart(per_class_stage_chart(per_class, metric))
 
 
 def render_all_models_comparison():
     st.subheader("Final results: all models")
     st.caption("Random Forest and XGBoost use fine-tuned results; KNN uses its baseline result. "
                "KNN is evaluated on a stratified test sample. Precision, recall and F1 are macro averages.")
-    summaries = {name: pd.read_csv(paths["summary"])
-                 for name, paths in MODELS.items() if paths["summary"].exists()}
-    if not summaries:
-        st.info("No model results are available yet. Train models to create their result files.")
-        return
+    summaries = {
+        name: summary
+        for name in MODELS
+        if not (summary := read_model_summary(name)).empty
+    }
 
     final_rows, per_class = {}, {}
     for name, summary in summaries.items():
@@ -582,9 +776,9 @@ def render_all_models_comparison():
         if chosen.empty:
             chosen = summary.tail(1)
         final_rows[name] = chosen.iloc[-1]
-        per_class_path = MODELS[name]["per_class"]
-        if per_class_path.exists():
-            per_class[name] = final_per_class(per_class_path)
+        class_metrics = read_model_per_class(name)
+        if not class_metrics.empty:
+            per_class[name] = final_per_class(class_metrics)
 
     results = pd.DataFrame(final_rows).T
     metric_cols = [column for column in METRICS + ["F1 weighted", "ROC AUC"]
@@ -693,7 +887,7 @@ with tab_predict:
         "temperature_celsius": c3.number_input("Temperature (°C)", -20.0, 60.0, 28.0, step=0.5),
         "vehicle_type": pick(c3, "Vehicle type", NOMINAL["vehicle_type"]),
     })
-
+    
     st.divider()
     st.subheader("Prediction")
 
@@ -702,7 +896,8 @@ with tab_predict:
     elif model is None:
         train_command = {"KNN (Baseline)": "python KNN.py",
                          "XGBoost": "python XGB.py",
-                         "Random Forest": "python RandomForest.py"}[model_name]
+                         "Random Forest": "python RandomForest.py",
+                         "MLP": "python MLP.py"}[model_name]
         st.warning(f"{model_name} model not found: `{MODELS[model_name]['model']}`. "
                    f"Run `{train_command}` after preprocessing.py, or pick another model in the sidebar.")
     else:
@@ -735,7 +930,7 @@ with tab_predict:
                 "Class": [TARGET_NAMES[c] for c in classes], "Probability": proba})))
             # Animation: two vehicles crash for Major, one vehicle drives safely otherwise.
             # The vehicle type follows the input that was used for this prediction.
-            components.html(animation_html(res["row"]["vehicle_type"], label == "Major"), height=250)
+            components.html(animation_html(res["row"]["vehicle_type"], label == "Major", res["row"]), height=250)
             with st.expander("Encoded model input"):
                 st.dataframe(res["X"])
 
