@@ -456,7 +456,7 @@ _CRASH_CSS = """
 _SAFE_CSS = """
 .lane{animation:lane .6s linear infinite}
 @keyframes lane{to{background-position:-68px 0}}
-.vehS{left:235px;animation:bob .35s ease-in-out infinite alternate}
+.vehS {left: calc(50% - 85px);bottom: 32px;animation: bob .35s ease-in-out infinite alternate}
 @keyframes bob{from{transform:translateY(0)}to{transform:translateY(-2px)}}
 .deco{position:absolute;line-height:1;animation:deco linear infinite}
 @keyframes deco{from{left:670px}to{left:-80px}}
