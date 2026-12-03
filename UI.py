@@ -50,9 +50,9 @@ MODELS = {
         "per_class": HERE / "results" / "random_forest_full" / "rf_per_class.csv",
     },
     "XGBoost": {
-        "model": HERE / "results" / "xgboost_full" / "xgb_fine_tuned.joblib",
-        "summary": HERE / "results" / "xgboost_full" / "xgb_results_summary.csv",
-        "per_class": HERE / "results" / "xgboost_full" / "xgb_per_class.csv",
+        "model": HERE / "results" / "xgboost_final" / "xgb_fine_tuned.joblib",
+        "summary": HERE / "results" / "xgboost_final" / "xgb_results_summary.csv",
+        "per_class": HERE / "results" / "xgboost_final" / "xgb_per_class.csv",
     },
      "MLP": {
         "model": HERE / "results" / "mlp" / "final_model.joblib",
@@ -732,7 +732,10 @@ def final_per_class_chart(per_class, metric):
 
 def render_model_comparison():
     st.subheader(f"{model_name}: baseline vs tuning")
-    st.caption("Only this model's training stages are shown. Precision, recall and F1 are macro averages.")
+    st.caption("Prediction uses the fine-tuned XGBoost model; this comparison shows both baseline and fine-tuned scores. "
+               "Precision, recall and F1 are macro averages."
+               if model_name == "XGBoost" else
+               "Only this model's training stages are shown. Precision, recall and F1 are macro averages.")
     summary = read_model_summary(model_name)
     if summary.empty:
         st.info(f"No saved results for {model_name} yet. Train it to create its result files.")
@@ -760,7 +763,7 @@ def render_model_comparison():
 
 def render_all_models_comparison():
     st.subheader("Final results: all models")
-    st.caption("Random Forest and XGBoost use fine-tuned results; KNN uses its baseline result. "
+    st.caption("Random Forest and XGBoost use their fine-tuned results; KNN uses its baseline result. "
                "KNN is evaluated on a stratified test sample. Precision, recall and F1 are macro averages.")
     summaries = {
         name: summary
