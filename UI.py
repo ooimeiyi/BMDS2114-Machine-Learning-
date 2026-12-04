@@ -13,6 +13,7 @@ Tab 4   : Major scenarios - auto-generated inputs the model predicts as Major
 Tab 5   : Feature signal - which features move the Major prediction
 """
 import calendar
+import json
 import math
 from pathlib import Path
 
@@ -51,6 +52,7 @@ MODELS = {
     },
     "XGBoost": {
         "model": HERE / "results" / "xgboost_final" / "xgb_fine_tuned.joblib",
+        "threshold": HERE / "results" / "xgboost_final" / "xgb_major_threshold.json",
         "summary": HERE / "results" / "xgboost_final" / "xgb_results_summary.csv",
         "per_class": HERE / "results" / "xgboost_final" / "xgb_per_class.csv",
     },
@@ -162,6 +164,20 @@ def predict_major(model, pre, raw):
     return model.predict_proba(X), [int(c) for c in model.classes_]
 
 
+def class_predictions(proba, classes, selected_model):
+    """Apply XGBoost's saved Major cutoff while preserving argmax for other models."""
+    pred = np.asarray(classes)[np.asarray(proba).argmax(axis=1)]
+    threshold_path = MODELS.get(selected_model, {}).get("threshold")
+    if threshold_path and threshold_path.exists():
+        threshold = float(json.loads(threshold_path.read_text(encoding="utf-8"))["threshold"])
+        class_array = np.asarray(classes)
+        major_col = int(np.where(class_array == MAJOR)[0][0])
+        below = np.asarray(proba)[:, major_col] < threshold
+        other_cols = np.where(class_array != MAJOR)[0]
+        pred[below] = class_array[other_cols[np.asarray(proba)[below][:, other_cols].argmax(axis=1)]]
+    return pred
+
+
 def random_scenarios(n, seed):
     rng = np.random.default_rng(seed)
     data = {c: rng.uniform(lo, hi, n) for c, (lo, hi) in SAMPLE_RANGES.items()}
@@ -176,7 +192,7 @@ def score_random_scenarios(model_name, mtime, seed, n):
     raw = random_scenarios(n, seed)
     proba, classes = predict_major(load_model(str(MODELS[model_name]["model"])), load_preprocessor(), raw)
     raw["Major probability"] = proba[:, classes.index(MAJOR)]
-    raw["Predicted"] = [TARGET_NAMES[classes[i]] for i in proba.argmax(axis=1)]
+    raw["Predicted"] = [TARGET_NAMES[int(code)] for code in class_predictions(proba, classes, model_name)]
     return raw
 
 
@@ -921,7 +937,7 @@ with tab_predict:
                 st.caption(f"⚠️ This result was made with {res['model']} and the inputs "
                            "from the last click. Press Predict again to update it.")
             proba, classes = res["proba"], res["classes"]
-            label = TARGET_NAMES[classes[int(proba.argmax())]]
+            label = TARGET_NAMES[int(class_predictions(np.asarray([proba]), classes, model_name)[0])]
 
             show = {"No_Accident": st.success, "Minor": st.warning, "Major": st.error}[label]
             show(f"Predicted severity: **{label}**  (confidence {proba.max():.1%})")
