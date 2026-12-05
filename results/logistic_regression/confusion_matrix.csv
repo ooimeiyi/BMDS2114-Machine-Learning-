@@ -1,0 +1,4 @@
+,Pred_No_Accident,Pred_Minor,Pred_Major
+Actual_No_Accident,1370060,115719,2441
+Actual_Minor,117968,190563,37554
+Actual_Major,3998,52685,109012
