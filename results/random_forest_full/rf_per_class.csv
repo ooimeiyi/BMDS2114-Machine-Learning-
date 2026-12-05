@@ -1,0 +1,10 @@
+,,Precision,Recall,F1,Rows
+Baseline,No_Accident,0.8894,0.9634,0.9249,1488220
+Baseline,Minor,0.5838,0.401,0.4755,346085
+Baseline,Major,0.7251,0.6581,0.69,165695
+Tuned (random search),No_Accident,0.8942,0.9582,0.9251,1488220
+Tuned (random search),Minor,0.5768,0.4243,0.4889,346085
+Tuned (random search),Major,0.7255,0.6593,0.6908,165695
+Fine-tuned,No_Accident,0.8942,0.9581,0.925,1488220
+Fine-tuned,Minor,0.5764,0.4243,0.4888,346085
+Fine-tuned,Major,0.7254,0.659,0.6906,165695
