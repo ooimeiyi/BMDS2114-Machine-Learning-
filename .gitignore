@@ -1,0 +1,11 @@
+
+# Generated training data
+/data/processed/*.parquet
+
+# Trained models
+*.joblib
+*.pkl
+
+# Python cache
+__pycache__/
+*.pyc
