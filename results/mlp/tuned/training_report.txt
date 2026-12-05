@@ -1,0 +1,29 @@
+MLP — accident severity
+CV rows: 100,000 | Final training rows: 500,000 | Test rows: 2,000,000 | Encoded inputs: 37
+Coarse CV Macro F1: 0.706349
+Fine CV Macro F1: 0.706360
+Selected by CV Macro F1: Fine search
+Version: tuned
+Parameters: {'learning_rate_init': 0.0003, 'hidden_layer_sizes': (64,), 'batch_size': 1024, 'alpha': 5e-05}
+Precision, recall and F1 are macro averages unless a class is specified.
+
+Metrics
+Accuracy              0.8417
+Precision             0.7353
+Recall                0.6810
+F1                    0.7037
+F1 weighted           0.8317
+ROC AUC               0.9188
+Major recall          0.6478
+CV F1                 0.7064
+Train F1              0.7029
+Train-test F1 gap    -0.0008
+Fit seconds          19.2910
+
+Misclassifications (actual -> predicted)
+Minor -> No_Accident: 158,319
+No_Accident -> Minor: 61,024
+Major -> Minor: 50,542
+Minor -> Major: 36,260
+Major -> No_Accident: 7,811
+No_Accident -> Major: 2,564
