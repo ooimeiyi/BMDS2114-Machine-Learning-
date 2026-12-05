@@ -1,10 +1,9 @@
 
-"""Train and compare original and fine-tuned Logistic Regression."""
+"""Logistic Regression: tuning, threshold search and final evaluation."""
 
 import gc
 import json
 import time
-import warnings
 from pathlib import Path
 
 import joblib
@@ -14,238 +13,381 @@ import pandas as pd
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     accuracy_score, precision_score, recall_score, f1_score,
-    roc_auc_score, classification_report, confusion_matrix,
-    precision_recall_curve
+    confusion_matrix, classification_report, roc_auc_score
 )
-from sklearn.model_selection import StratifiedKFold, train_test_split
+from sklearn.model_selection import StratifiedKFold, cross_val_predict, train_test_split
 
-from preprocessing import TARGET_NAMES, load_split
+from preprocessing import load_split, TARGET_NAMES
 
-# Configuration
-HERE = Path(__file__).resolve().parent
-RESULT_DIR = HERE / "results" / "logistic_regression"
-RANDOM_STATE = 42
-TUNE_ROWS = 100_000
-CV_FOLDS = 3
 
-LABELS = np.array([0, 1, 2])
-NAMES = [TARGET_NAMES[int(i)] for i in LABELS]
+# SETTINGS
+SAMPLE_SIZE = 100_000
+MAX_ITER = 300
+TOL = 1e-2
+BATCH_SIZE = 100_000
+THRESHOLD_GRID = np.round(np.arange(0.20, 0.61, 0.025), 3)
+OBJECTIVE = "mean4"
+MIN_GAIN = 0.0005
+OUT = Path("results/logistic_regression")
 
-BASELINE_PARAMS = {"C": 1.0, "class_weight": None}
+CLASSES = np.array([0, 1, 2])
 CANDIDATES = [
     {"C": 0.1, "class_weight": None},
-    {"C": 0.5, "class_weight": None},
     {"C": 1.0, "class_weight": None},
     {"C": 3.0, "class_weight": None},
+    {"C": 1.0, "class_weight": "balanced"},
 ]
 
-def make_model(params):
+
+# MODEL
+def create_model(C=1.0, class_weight=None):
     return LogisticRegression(
-        solver="saga",
-        max_iter=60,
-        tol=1e-3,
-        random_state=RANDOM_STATE,
-        **params
+        solver="saga", l1_ratio=0, C=C,
+        class_weight=class_weight, max_iter=MAX_ITER,
+        tol=TOL, random_state=42
     )
 
-def weights(y):
-    counts = np.bincount(y, minlength=3)
-    if np.any(counts == 0):
-        raise ValueError("All three classes must exist.")
-    return len(y) / (3 * counts)[y]
 
-def sample_rows(y, n):
-    if n >= len(y):
-        return np.arange(len(y))
-    idx, _ = train_test_split(
-        np.arange(len(y)), train_size=n, stratify=y,
-        random_state=RANDOM_STATE
-    )
-    return np.sort(idx)
+def decide(prob, t_minor=None, t_major=None):
+    if t_minor is None or t_major is None:
+        return prob.argmax(axis=1).astype(np.int8)
+    major = prob[:, 2] >= t_major
+    minor = (~major) & (prob[:, 1] >= t_minor)
+    return np.where(major, 2, np.where(minor, 1, 0)).astype(np.int8)
 
+
+def probabilities(model, X):
+    out = np.empty((len(X), 3), dtype=np.float32)
+    for start in range(0, len(X), BATCH_SIZE):
+        end = min(start + BATCH_SIZE, len(X))
+        batch = X.iloc[start:end] if hasattr(X, "iloc") else X[start:end]
+        out[start:end] = model.predict_proba(batch)
+    return out
+
+
+# METRICS
 def metrics(y, pred, prob):
     return {
         "Accuracy": accuracy_score(y, pred),
         "Precision": precision_score(y, pred, average="macro", zero_division=0),
         "Recall": recall_score(y, pred, average="macro", zero_division=0),
-        "F1": f1_score(y, pred, average="macro", zero_division=0),
-        "F1 weighted": f1_score(y, pred, average="weighted", zero_division=0),
+        "Macro F1": f1_score(y, pred, average="macro", zero_division=0),
+        "Weighted F1": f1_score(y, pred, average="weighted", zero_division=0),
         "ROC AUC": roc_auc_score(
-            y, prob, labels=LABELS, multi_class="ovr", average="macro"
-        ),
+            y, prob, labels=CLASSES, multi_class="ovr", average="macro"
+        )
     }
 
-def major_threshold(y, prob):
-    p, r, thresholds = precision_recall_curve(
-        (y == 2).astype(int), prob[:, 2]
-    )
-    f1 = 2 * p[:-1] * r[:-1] / np.maximum(p[:-1] + r[:-1], 1e-12)
-    best = np.argmax(f1)
-    return float(thresholds[best]), float(f1[best])
 
-def predict(prob, threshold=None):
-    pred = LABELS[prob.argmax(axis=1)]
-    if threshold is not None:
-        below = prob[:, 2] < threshold
-        pred[below] = LABELS[
-            np.argmax(prob[below][:, :2], axis=1)
-        ]
-    return pred
+def objective(m):
+    if OBJECTIVE == "macro_f1":
+        return m["Macro F1"]
+    return np.mean([m["Accuracy"], m["Precision"], m["Recall"], m["Macro F1"]])
 
-def cv_score(X, y, params, cv):
-    scores = []
-    for train_idx, val_idx in cv.split(X, y):
-        model = make_model(params)
-        model.fit(
-            X.iloc[train_idx], y[train_idx],
-            sample_weight=weights(y[train_idx])
-        )
-        pred = model.predict(X.iloc[val_idx])
-        scores.append(f1_score(
-            y[val_idx], pred, average="macro", zero_division=0
-        ))
-        del model
-        gc.collect()
-    return float(np.mean(scores))
 
-def evaluate(model, X, y, threshold=None):
-    prob = model.predict_proba(X)
-    pred = predict(prob, threshold)
-    result = metrics(y, pred, prob)
-    report = classification_report(
-        y, pred, labels=LABELS, target_names=NAMES,
-        output_dict=True, zero_division=0
-    )
-    per_class = pd.DataFrame(report).T.loc[
-        NAMES, ["precision", "recall", "f1-score", "support"]
-    ]
-    per_class.columns = ["Precision", "Recall", "F1", "Rows"]
-    return result, pred, per_class
+def fast_objective(y, pred):
+    cm = np.bincount(3 * y.astype(int) + pred.astype(int), minlength=9).reshape(3, 3)
+    tp = np.diag(cm).astype(float)
+    pred_n, true_n = cm.sum(axis=0), cm.sum(axis=1)
+    p = np.divide(tp, pred_n, out=np.zeros(3), where=pred_n > 0)
+    r = np.divide(tp, true_n, out=np.zeros(3), where=true_n > 0)
+    f = np.divide(2*p*r, p+r, out=np.zeros(3), where=p+r > 0)
+    m = {"Accuracy": tp.sum()/cm.sum(), "Precision": p.mean(),
+         "Recall": r.mean(), "Macro F1": f.mean()}
+    return objective(m)
 
-def main():
-    warnings.filterwarnings("ignore", category=UserWarning)
-    RESULT_DIR.mkdir(parents=True, exist_ok=True)
-    start = time.time()
 
+def search_thresholds(prob, y):
+    base = fast_objective(y, decide(prob))
+    best_score, best_pair = base, (None, None)
+
+    for major in THRESHOLD_GRID:
+        for minor in THRESHOLD_GRID:
+            score = fast_objective(y, decide(prob, minor, major))
+            if score > best_score:
+                best_score, best_pair = score, (float(minor), float(major))
+
+    if best_score < base + MIN_GAIN:
+        return None, None, base, base
+    return *best_pair, best_score, base
+
+
+# DATA
+def load_data():
+    print("\n[1/6] Loading data...")
     X_train, X_test, y_train, y_test = load_split()
-    y_train = y_train.to_numpy(dtype=int)
-    y_test = y_test.to_numpy(dtype=int)
+    y_train, y_test = np.asarray(y_train).ravel(), np.asarray(y_test).ravel()
+    print(f"Train: {len(y_train):,} | Test: {len(y_test):,} | Features: {X_train.shape[1]}")
+    return X_train, X_test, y_train, y_test
 
-    idx = sample_rows(y_train, min(TUNE_ROWS, len(y_train)))
-    X_tune = X_train.iloc[idx].reset_index(drop=True)
-    y_tune = y_train[idx]
 
-    print(f"Training: {len(y_train):,} | Tuning: {len(y_tune):,} "
-          f"| Test: {len(y_test):,} | Features: {X_train.shape[1]}")
+def make_validation_sample(X_train, y_train):
+    print("\n[2/6] Preparing validation data...")
+    idx, _ = train_test_split(
+        np.arange(len(y_train)), train_size=min(SAMPLE_SIZE, len(y_train)),
+        stratify=y_train, random_state=42
+    )
+    X_sample = X_train.iloc[idx] if hasattr(X_train, "iloc") else X_train[idx]
+    y_sample = y_train[idx]
+    X_fit, X_val, y_fit, y_val = train_test_split(
+        X_sample, y_sample, test_size=0.2, stratify=y_sample, random_state=42
+    )
+    return X_sample, y_sample, X_fit, X_val, y_fit, y_val
 
-    cv = StratifiedKFold(
-        n_splits=CV_FOLDS, shuffle=True, random_state=RANDOM_STATE
+
+# TRAINING AND TUNING
+def run_baseline(X_fit, y_fit, X_val, y_val, scored_on):
+    print("\n[3/6] Baseline...")
+    model = create_model().fit(X_fit, y_fit)
+    prob = model.predict_proba(X_val)
+    m = metrics(y_val, decide(prob), prob)
+    print("Baseline Macro F1:", round(m["Macro F1"], 4))
+    return model, [{"Stage": "Baseline", "Scored on": scored_on, **m}]
+
+
+def tune_candidates(X_fit, y_fit, X_val, y_val, scored_on):
+    print("\n[4/6] Tuning...")
+    rows, best_score, best_params = [], -1, None
+
+    for i, params in enumerate(CANDIDATES, 1):
+        print(f"Candidate {i}/{len(CANDIDATES)}: {params}")
+        model = create_model(**params).fit(X_fit, y_fit)
+        prob = model.predict_proba(X_val)
+        m = metrics(y_val, decide(prob), prob)
+        score = objective(m)
+        rows.append({"Stage": f"Tuned {i}", "Scored on": scored_on, **m})
+        print(f"Score ({OBJECTIVE}): {score:.4f} | Macro F1: {m['Macro F1']:.4f}")
+
+        if score > best_score:
+            best_score, best_params = score, params.copy()
+        del model, prob
+        gc.collect()
+
+    return best_params, rows
+
+
+def fine_tune(best_params, X_fit, y_fit, X_val, y_val, scored_on):
+    print("\n[5/6] Fine-tuning...")
+    rows, best_score, fine_params = [], -1, best_params.copy()
+
+    for C in sorted({best_params["C"]/2, best_params["C"], best_params["C"]*2}):
+        model = create_model(C=C, class_weight=best_params["class_weight"]).fit(X_fit, y_fit)
+        prob = model.predict_proba(X_val)
+        m = metrics(y_val, decide(prob), prob)
+        score = objective(m)
+        rows.append({"Stage": f"Fine C={C}", "Scored on": scored_on, **m})
+        print(f"C={C}: score={score:.4f} | Macro F1={m['Macro F1']:.4f}")
+
+        if score > best_score:
+            best_score = score
+            fine_params = {"C": C, "class_weight": best_params["class_weight"]}
+        del model, prob
+        gc.collect()
+
+    print("Best parameters:", fine_params)
+    return fine_params, rows
+
+
+# THRESHOLD SEARCH
+def find_thresholds(fine_params, X_sample, y_sample):
+    print("\nSearching thresholds using 5-fold OOF probabilities...")
+    prob = cross_val_predict(
+        create_model(**fine_params), X_sample, y_sample,
+        cv=StratifiedKFold(n_splits=5, shuffle=True, random_state=42),
+        method="predict_proba"
+    )
+    t_minor, t_major, score, base = search_thresholds(prob, y_sample)
+
+    if t_minor is None:
+        print(f"No threshold pair beat argmax by {MIN_GAIN}; using argmax.")
+    else:
+        print(f"Minor >= {t_minor:.3f}, Major >= {t_major:.3f}")
+        print(f"Argmax: {base:.4f} -> Thresholds: {score:.4f}")
+        print(pd.DataFrame({
+            "argmax": metrics(y_sample, decide(prob), prob),
+            "thresholds": metrics(y_sample, decide(prob, t_minor, t_major), prob)
+        }).T.to_string(float_format=lambda x: f"{x:.4f}"))
+
+    return t_minor, t_major
+
+
+# TEST COMPARISON
+def compare_on_test(baseline, fine_params, X_fit, y_fit, X_test, y_test,
+                    t_minor, t_major, scored_on):
+    print("\nScoring 80k-row models on the full test set...")
+    tuned = create_model(**fine_params).fit(X_fit, y_fit)
+    rows = []
+
+    for name, model in [("Baseline (80k rows)", baseline), ("Tuned (80k rows)", tuned)]:
+        prob = probabilities(model, X_test)
+        rows.append({"Stage": name, "Scored on": scored_on,
+                     **metrics(y_test, decide(prob), prob)})
+
+        if name.startswith("Tuned") and t_minor is not None:
+            rows.append({"Stage": "Tuned + thresholds (80k rows)",
+                         "Scored on": scored_on,
+                         **metrics(y_test, decide(prob, t_minor, t_major), prob)})
+        del prob
+
+    del tuned
+    gc.collect()
+    return rows
+
+
+def train_final(fine_params, X_train, y_train):
+    print("\n[6/6] Final training on ALL training data...")
+    model = create_model(**fine_params)
+    start = time.time()
+    model.fit(X_train, y_train)
+    print(f"Training time: {(time.time()-start)/60:.2f} minutes")
+    return model
+
+
+def evaluate_final(model, X_test, y_test, t_minor, t_major, scored_on):
+    print("\nPredicting ALL test rows...")
+    prob = probabilities(model, X_test)
+    pred_argmax = decide(prob)
+    pred = decide(prob, t_minor, t_major)
+
+    rows = [{"Stage": "Final model (all train rows)", "Scored on": scored_on,
+             **metrics(y_test, pred_argmax, prob)}]
+    if t_minor is not None:
+        rows.append({"Stage": "Final model + thresholds", "Scored on": scored_on,
+                     **metrics(y_test, pred, prob)})
+    return pred, rows, prob
+
+
+# RESULTS
+def print_results(results, y_test, test_pred, fine_params, t_minor, t_major):
+    df = pd.DataFrame(results)
+
+    def get_row(stage):
+        row = df[df["Stage"] == stage]
+        return row.iloc[0] if not row.empty else None
+
+    baseline = get_row("Baseline (80k rows)")
+
+    optimized = get_row("Tuned + thresholds (80k rows)")
+    if optimized is None:
+        optimized = get_row("Tuned (80k rows)")
+
+    final = get_row("Final model + thresholds")
+    if final is None:
+        final = get_row("Final model (all train rows)")
+
+    rows = []
+    for name, result in [("Baseline", baseline), ("Optimized", optimized), ("Final Model", final)]:
+        if result is not None:
+            rows.append({"Model": name, **{m: result[m] for m in
+                ["Accuracy", "Precision", "Recall", "Macro F1", "Weighted F1", "ROC AUC"]}})
+
+    comparison = pd.DataFrame(rows)
+    print("\n========== MODEL COMPARISON ==========")
+    print(comparison.to_string(index=False, float_format=lambda x: f"{x:.4f}"))
+    print("\nBest Parameters:", fine_params)
+
+    if t_minor is not None:
+        print(f"Minor Threshold: {t_minor:.3f} | Major Threshold: {t_major:.3f}")
+
+    print("\nFINAL TEST CLASSIFICATION REPORT")
+    print(classification_report(y_test, test_pred, labels=CLASSES,
+                                target_names=[TARGET_NAMES[i] for i in CLASSES],
+                                zero_division=0))
+    return comparison
+
+
+def save_results(model, comparison, X_train, y_test, test_pred, test_prob,
+                 fine_params, t_minor, t_major):
+    OUT.mkdir(parents=True, exist_ok=True)
+    names = [TARGET_NAMES[i] for i in CLASSES]
+
+    joblib.dump(model, OUT / "logistic_regression_model.joblib", compress=3)
+
+    summary = comparison.copy()
+    summary["F1"] = summary["Macro F1"]
+    summary["F1 weighted"] = summary["Weighted F1"]
+    summary.to_csv(OUT / "model_comparison.csv", index=False)
+    summary.to_csv(OUT / "lr_results_summary.csv", index=False)
+
+    pd.DataFrame([metrics(y_test, test_pred, test_prob)]).to_csv(
+        OUT / "test_metrics.csv", index=False
     )
 
-    # Baseline CV
-    print("\n[1/4] Baseline CV...")
-    baseline_cv = cv_score(X_tune, y_tune, BASELINE_PARAMS, cv)
+    cm = pd.DataFrame(confusion_matrix(y_test, test_pred, labels=CLASSES),
+                      index=[f"Actual_{n}" for n in names],
+                      columns=[f"Pred_{n}" for n in names])
+    cm.to_csv(OUT / "confusion_matrix.csv")
+    cm.to_csv(OUT / "lr_confusion_final.csv")
 
-    # Parameter tuning
-    print("\n[2/4] Parameter tuning...")
-    candidates = []
-    for params in CANDIDATES:
-        score = cv_score(X_tune, y_tune, params, cv)
-        candidates.append({"params": params, "score": score})
-        print(f"{params} | Macro F1: {score:.4f}")
+    report = pd.DataFrame(classification_report(
+        y_test, test_pred, labels=CLASSES, target_names=names,
+        output_dict=True, zero_division=0
+    )).transpose()
+    report.to_csv(OUT / "classification_report.csv")
 
-    best = max(candidates, key=lambda x: x["score"])
-    best_params, fine_cv = best["params"], best["score"]
-    print("Best parameters:", best_params)
+    per_class = report.loc[names, ["precision", "recall", "f1-score", "support"]].copy()
+    per_class.columns = ["Precision", "Recall", "F1", "Rows"]
+    per_class.insert(0, "Stage", "Final")
+    per_class.to_csv(OUT / "lr_per_class.csv")
 
-    # Major threshold calibration using training validation data
-    print("\n[3/4] Major threshold tuning...")
-    fit_idx, val_idx = train_test_split(
-        np.arange(len(y_tune)), test_size=0.2,
-        stratify=y_tune, random_state=RANDOM_STATE
+    features = list(X_train.columns) if hasattr(X_train, "columns") else [
+        f"Feature_{i}" for i in range(X_train.shape[1])
+    ]
+    pd.DataFrame({
+        "Feature": features,
+        "Importance": np.mean(np.abs(model.coef_), axis=0)
+    }).sort_values("Importance", ascending=False).to_csv(
+        OUT / "feature_importance.csv", index=False
     )
-    temp = make_model(best_params)
-    temp.fit(
-        X_tune.iloc[fit_idx], y_tune[fit_idx],
-        sample_weight=weights(y_tune[fit_idx])
-    )
-    threshold, val_f1 = major_threshold(
-        y_tune[val_idx], temp.predict_proba(X_tune.iloc[val_idx])
-    )
-    print(f"Major threshold: {threshold:.4f} | Validation F1: {val_f1:.4f}")
 
-    del temp, X_tune, y_tune, idx
+    with open(OUT / "best_parameters.json", "w", encoding="utf-8") as f:
+        json.dump({
+            "best_parameters": fine_params,
+            "minor_threshold": t_minor,
+            "major_threshold": t_major,
+            "objective": OBJECTIVE,
+            "max_iter": MAX_ITER,
+            "tolerance": TOL
+        }, f, indent=4)
+
+    print("\nAll results saved to:", OUT)
+
+
+# MAIN
+def main():
+    X_train, X_test, y_train, y_test = load_data()
+    X_sample, y_sample, X_fit, X_val, y_fit, y_val = make_validation_sample(X_train, y_train)
+    val_label, test_label = f"validation ({len(y_val):,})", f"test ({len(y_test):,})"
+
+    results = []
+    baseline, rows = run_baseline(X_fit, y_fit, X_val, y_val, val_label)
+    results += rows
+    best_params, rows = tune_candidates(X_fit, y_fit, X_val, y_val, val_label)
+    results += rows
+    fine_params, rows = fine_tune(best_params, X_fit, y_fit, X_val, y_val, val_label)
+    results += rows
+
+    t_minor, t_major = find_thresholds(fine_params, X_sample, y_sample)
+    results += compare_on_test(baseline, fine_params, X_fit, y_fit, X_test,
+                               y_test, t_minor, t_major, test_label)
+
+    del baseline, X_sample, X_fit, X_val
     gc.collect()
 
-    # Train both models on the full training split
-    print("\n[4/4] Training on full training data...")
-    baseline = make_model(BASELINE_PARAMS)
-    baseline.fit(X_train, y_train, sample_weight=weights(y_train))
-
-    fine = make_model(best_params)
-    fine.fit(X_train, y_train, sample_weight=weights(y_train))
-
-    # Final test evaluation
-    rows, tables, predictions = [], {}, {}
-    for name, model, cv_value, cutoff in [
-        ("Baseline", baseline, baseline_cv, None),
-        ("Fine-tuned", fine, fine_cv, threshold)
-    ]:
-        result, pred, per_class = evaluate(model, X_test, y_test, cutoff)
-        rows.append({"Model": name, **result, "CV F1": cv_value})
-        tables[name] = per_class
-        predictions[name] = pred
-
-    summary = pd.DataFrame(rows)
-    print("\nLogistic Regression Results:")
-    print(summary.round(4).to_string(index=False))
-
-    # Save models and results
-    joblib.dump(baseline, RESULT_DIR / "lr_original.joblib", compress=3)
-    joblib.dump(fine, RESULT_DIR / "lr_fine_tuned.joblib", compress=3)
-    summary.to_csv(RESULT_DIR / "lr_results_summary.csv", index=False)
-    pd.concat(tables, names=["Model", "Class"]).to_csv(
-        RESULT_DIR / "lr_per_class.csv"
+    final_model = train_final(fine_params, X_train, y_train)
+    test_pred, rows, test_prob = evaluate_final(
+        final_model, X_test, y_test, t_minor, t_major, test_label
     )
+    results += rows
 
-    for name, pred in predictions.items():
-        pd.DataFrame(
-            confusion_matrix(y_test, pred, labels=LABELS),
-            index=NAMES, columns=NAMES
-        ).to_csv(RESULT_DIR / f"lr_confusion_{name.lower()}.csv")
+    comparison = print_results(
+        results, y_test, test_pred, fine_params, t_minor, t_major
+    )
+    save_results(final_model, comparison, X_train, y_test, test_pred,
+                 test_prob, fine_params, t_minor, t_major)
 
-    pd.DataFrame({
-        "Feature": X_train.columns,
-        "Importance": np.mean(np.abs(fine.coef_), axis=0)
-    }).sort_values("Importance", ascending=False).to_csv(
-        RESULT_DIR / "lr_feature_importance.csv", index=False
-    )
+    print("\nLogistic Regression completed!")
 
-    pd.DataFrame(fine.coef_, index=NAMES, columns=X_train.columns).to_csv(
-        RESULT_DIR / "lr_feature_coefficients.csv"
-    )
-
-    (RESULT_DIR / "lr_best_params.json").write_text(
-        json.dumps(best_params, indent=2), encoding="utf-8"
-    )
-    (RESULT_DIR / "lr_major_threshold.json").write_text(
-        json.dumps({
-            "threshold": threshold,
-            "validation_major_f1": val_f1
-        }, indent=2), encoding="utf-8"
-    )
-    (RESULT_DIR / "lr_final_report.txt").write_text(
-        "Logistic Regression Results\n\n"
-        f"Best parameters: {best_params}\n"
-        f"Major threshold: {threshold:.4f}\n"
-        f"Validation Major F1: {val_f1:.4f}\n"
-        f"Runtime: {(time.time() - start) / 60:.1f} min\n\n"
-        + summary.round(4).to_string(index=False),
-        encoding="utf-8"
-    )
-
-    print(f"\nResults saved to: {RESULT_DIR}")
-    print(f"Total runtime: {(time.time() - start) / 60:.1f} min")
 
 if __name__ == "__main__":
     main()

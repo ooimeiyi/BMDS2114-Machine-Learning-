@@ -5,7 +5,6 @@
     },
     "minor_threshold": 0.35,
     "major_threshold": 0.475,
-    "decision_rule": "Major if P(Major) >= major_threshold; else Minor if P(Minor) >= minor_threshold; else No_Accident. Null thresholds = plain argmax.",
     "objective": "mean4",
     "max_iter": 300,
     "tolerance": 0.01
