@@ -1,2 +1,2 @@
 Model,Accuracy,Precision,Recall,F1,F1 weighted,ROC AUC,Training rows,Evaluation rows,fit seconds,prediction seconds
-Baseline,0.8097,0.7057,0.5642,0.606,0.779,0.87,25000,10000,0.0491,3.8691
+Baseline,0.8119,0.6994,0.5662,0.6066,0.7826,0.8769,25000,2000000,0.0539,84.8414

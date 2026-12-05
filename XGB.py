@@ -10,11 +10,10 @@ import joblib
 import numpy as np
 import pandas as pd
 from sklearn.metrics import (accuracy_score, classification_report,
-                             confusion_matrix, f1_score, precision_score,
-                             recall_score, roc_auc_score)
+                             confusion_matrix, f1_score, precision_recall_curve,
+                             precision_score, recall_score, roc_auc_score)
 from sklearn.model_selection import (RandomizedSearchCV, StratifiedKFold,
                                      cross_val_score, train_test_split)
-from sklearn.metrics import precision_recall_curve
 from xgboost import XGBClassifier
 
 from preprocessing import TARGET_NAMES, load_split
@@ -24,7 +23,7 @@ RESULT_DIR = HERE / "results" / "xgboost_final"
 RANDOM_STATE = 42
 TUNE_ROWS = 1_000_000  # stratified sample from the processed training split
 CV_FOLDS = 3
-N_ITER = 10
+N_ITER = 20
 LABELS = np.array([0, 1, 2])
 NAMES = [TARGET_NAMES[int(i)] for i in LABELS]
 SCORING = "f1_macro"
@@ -63,9 +62,9 @@ def stratified_rows(y, n):
     return np.sort(selected)
 
 
-def score(y, model, X):
-    probabilities = model.predict_proba(X)
-    predictions = LABELS[probabilities.argmax(axis=1)]
+def score(y, probabilities, predictions=None):
+    if predictions is None:
+        predictions = LABELS[probabilities.argmax(axis=1)]
     metrics = {
         "Accuracy": accuracy_score(y, predictions),
         "Precision": precision_score(y, predictions, average="macro", zero_division=0),
@@ -95,13 +94,17 @@ def choose_major_threshold(y, probabilities):
 
 
 def apply_major_threshold(probabilities, threshold):
-    """Use the Major cutoff; otherwise choose the strongest non-Major class."""
-    pred = LABELS[np.argmax(probabilities, axis=1)]
+    """Predict Major when p(Major) >= threshold; otherwise pick the best non-Major class."""
     major_col = int(np.where(LABELS == 2)[0][0])
-    below = probabilities[:, major_col] < threshold
     other_cols = np.where(LABELS != 2)[0]
-    pred[below] = LABELS[other_cols[np.argmax(probabilities[below][:, other_cols], axis=1)]]
+    pred = LABELS[other_cols[np.argmax(probabilities[:, other_cols], axis=1)]]
+    pred[probabilities[:, major_col] >= threshold] = 2
     return pred
+
+
+def safe_name(name):
+    return (name.lower().replace(" ", "_").replace("(", "").replace(")", "")
+            .replace("+", "plus").replace("-", "_"))
 
 
 def main():
@@ -131,6 +134,12 @@ def main():
     best_params = dict(search.best_params_)
     fine_cv = float(search.best_score_)
 
+    # Sanity check: score best_params with the exact same CV call used for the baseline.
+    check_cv = float(cross_val_score(
+        xgb_classifier(best_params), X_tune, y_tune, cv=cv, scoring=SCORING,
+        n_jobs=1, params={"sample_weight": weights}).mean())
+    print(f"Search CV F1: {fine_cv:.4f} | best_params re-scored with baseline method: {check_cv:.4f}")
+
     # Calibrate the Major cutoff using a validation holdout from the training sample.
     fit_idx, val_idx = train_test_split(np.arange(len(y_tune)), test_size=0.2,
                                          stratify=y_tune, random_state=RANDOM_STATE)
@@ -148,48 +157,53 @@ def main():
     joblib.dump(fine_tuned, RESULT_DIR / "xgb_fine_tuned.joblib", compress=3)
 
     rows, class_tables, predictions = [], {}, {}
-    for name, model, cv_score in [("Baseline", baseline, baseline_cv),
-                                  ("Fine-tuned", fine_tuned, fine_cv)]:
-        metrics, pred, per_class = score(y_test, model, X_test)
-        if name == "Fine-tuned":
-            probabilities = model.predict_proba(X_test)
-            pred = apply_major_threshold(probabilities, major_threshold)
-            metrics["Accuracy"] = accuracy_score(y_test, pred)
-            metrics["Precision"] = precision_score(y_test, pred, average="macro", zero_division=0)
-            metrics["Recall"] = recall_score(y_test, pred, average="macro", zero_division=0)
-            metrics["F1"] = f1_score(y_test, pred, average="macro", zero_division=0)
-            metrics["F1 weighted"] = f1_score(y_test, pred, average="weighted", zero_division=0)
-            report = classification_report(y_test, pred, labels=LABELS, target_names=NAMES,
-                                           output_dict=True, zero_division=0)
-            per_class = pd.DataFrame(report).T.loc[NAMES, ["precision", "recall", "f1-score", "support"]]
-            per_class["support"] = per_class["support"].astype(int)
-            per_class = per_class.rename(columns={"precision": "Precision", "recall": "Recall",
-                                                   "f1-score": "F1", "support": "Rows"})
+    base_probs = baseline.predict_proba(X_test)
+    fine_probs = fine_tuned.predict_proba(X_test)
+    thr_pred = apply_major_threshold(fine_probs, major_threshold)
+    for name, probs, pred, cv_score in [
+        ("Baseline", base_probs, None, baseline_cv),
+        ("Fine-tuned (argmax)", fine_probs, None, fine_cv),
+        ("Fine-tuned + threshold", fine_probs, thr_pred, fine_cv),
+    ]:
+        metrics, pred, per_class = score(y_test, probs, pred)
         rows.append({"Model": name, **metrics, "CV F1": cv_score})
         class_tables[name] = per_class
         predictions[name] = pred
+
     summary = pd.DataFrame(rows)
     summary.to_csv(RESULT_DIR / "xgb_results_summary.csv", index=False)
     (RESULT_DIR / "xgb_major_threshold.json").write_text(json.dumps({
         "threshold": major_threshold, "validation_major_f1": validation_major_f1,
+        "search_cv_f1": fine_cv, "rescored_cv_f1": check_cv,
         "objective": "maximize Major one-vs-rest F1 on a training validation holdout"
     }, indent=2), encoding="utf-8")
     pd.concat(class_tables, names=["Stage", "Class"]).to_csv(RESULT_DIR / "xgb_per_class.csv")
     for name, pred in predictions.items():
         pd.DataFrame(confusion_matrix(y_test, pred, labels=LABELS),
                      index=NAMES, columns=NAMES).to_csv(
-                         RESULT_DIR / f"xgb_confusion_{name.lower().replace('-', '_')}.csv")
+                         RESULT_DIR / f"xgb_confusion_{safe_name(name)}.csv")
     (RESULT_DIR / "xgb_final_report.txt").write_text(
         "Original XGBoost vs fine-tuned XGBoost\n"
         f"Fine-tuning used {len(y_tune):,} stratified rows from the training split.\n"
         f"The best settings from cross-validation were used for the fine-tuned model.\n"
         f"Selected fine-tuned parameters: {best_params!r}\n\n"
-        f"Fine-tuned Major threshold: {major_threshold:.6f} (validation Major F1: {validation_major_f1:.4f})\n\n"
+        f"Fine-tuned Major threshold: {major_threshold:.6f} (validation Major F1: {validation_major_f1:.4f})\n"
+        "Note: 'Fine-tuned + threshold' uses the Major threshold; the other rows use argmax.\n"
+        "CV F1 is computed with argmax, so it is not directly comparable to the threshold row.\n\n"
         + summary.round(4).to_string(index=False)
         + f"\n\nTotal run time: {(time.time() - started) / 60:.1f} min\n",
         encoding="utf-8")
     print("\nOriginal XGB and fine-tuned XGB results:")
     print(summary.round(4).to_string(index=False))
+    print("\nBest Parameters:")
+    print(json.dumps(best_params, indent=2, sort_keys=True))
+    print(f"\nMajor Threshold: {major_threshold:.4f}")
+    print(f"Validation Major F1: {validation_major_f1:.4f}")
+    print("\nFINE-TUNED MODEL (+ THRESHOLD) TEST CLASSIFICATION REPORT")
+    print(classification_report(
+        y_test, predictions["Fine-tuned + threshold"], labels=LABELS,
+        target_names=NAMES, zero_division=0
+    ))
     print(f"Saved both models and results to {RESULT_DIR}")
 
 

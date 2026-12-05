@@ -232,45 +232,29 @@ def predict_major(model, pre, raw):
 
 
 def class_predictions(proba, classes, selected_model):
-    """Use saved threshold for XGBoost; argmax for other models."""
-
+    """Use saved thresholds for XGBoost; argmax for other models."""
     proba = np.asarray(proba)
-
     class_array = np.asarray(classes)
+    return class_array[proba.argmax(axis=1)]
 
-    predictions = class_array[
-        proba.argmax(axis=1)
-    ]
-
-    threshold_path = MODELS.get(
-        selected_model, {}
-    ).get("threshold")
-
+    threshold_path = MODELS.get(selected_model, {}).get("threshold")
     if threshold_path and threshold_path.exists():
+        data = json.loads(threshold_path.read_text(encoding="utf-8"))
+        t_major = float(data["threshold"] if "threshold" in data else data["major_threshold"])
+        t_minor = data.get("minor_threshold")
 
-        threshold_data = json.loads(
-            threshold_path.read_text(encoding="utf-8")
-        )
+        major_col = int(np.where(class_array == MAJOR)[0][0])
+        other_cols = np.where(class_array != MAJOR)[0]
+        predictions = class_array[other_cols[proba[:, other_cols].argmax(axis=1)]]
 
-        threshold = float(
-            threshold_data["threshold"]
-        )
-
-        major_col = int(
-            np.where(class_array == MAJOR)[0][0]
-        )
-
-        below = proba[:, major_col] < threshold
-
-        other_cols = np.where(
-            class_array != MAJOR
-        )[0]
-
-        predictions[below] = class_array[
-            other_cols[
-                proba[below][:, other_cols].argmax(axis=1)
-            ]
-        ]
+        if t_minor is not None:
+            minor_col = int(np.where(class_array == 1)[0][0])
+            zero_col = int(np.where(class_array == 0)[0][0])
+            is_major = proba[:, major_col] >= t_major
+            is_minor = (~is_major) & (proba[:, minor_col] >= float(t_minor))
+            predictions = np.where(is_major, MAJOR, np.where(is_minor, 1, 0))
+        else:
+            predictions[proba[:, major_col] >= t_major] = MAJOR
 
     return predictions
 
@@ -770,124 +754,168 @@ def vehicle_svg(kind, colors):
 
 
 def _boom_svg():
-
     def star(cx, cy, outer, inner, n=14):
-
-        points = []
-
+        pts = []
         for i in range(2 * n):
-
-            radius = outer if i % 2 == 0 else inner
-            angle = math.pi * i / n
-
-            points.append(
-                f"{cx + radius * math.sin(angle):.1f},"
-                f"{cy - radius * math.cos(angle):.1f}"
-            )
-
-        return " ".join(points)
-
-    return (
-        '<svg viewBox="0 0 190 190" width="190" height="190">'
-        f'<polygon points="{star(95, 95, 92, 52)}" fill="#e74c3c"/>'
-        f'<polygon points="{star(95, 95, 68, 40, 12)}" fill="#ffb300"/>'
-        f'<polygon points="{star(95, 95, 44, 28, 10)}" fill="#fff59d"/>'
-        '<text x="95" y="106" text-anchor="middle" '
-        'font-size="34" font-weight="900" fill="#fff" '
-        'stroke="#b71c1c" stroke-width="5" paint-order="stroke">'
-        'BOOM!</text></svg>'
-    )
+            r, a = (outer if i % 2 == 0 else inner), math.pi * i / n
+            pts.append(f"{cx + r * math.sin(a):.1f},{cy - r * math.cos(a):.1f}")
+        return " ".join(pts)
+    return ('<svg viewBox="0 0 190 190" width="190" height="190">'
+            f'<polygon points="{star(95, 95, 92, 52)}" fill="#e74c3c"/>'
+            f'<polygon points="{star(95, 95, 68, 40, 12)}" fill="#ffb300"/>'
+            f'<polygon points="{star(95, 95, 44, 28, 10)}" fill="#fff59d"/>'
+            '<text x="95" y="106" text-anchor="middle" font-family="Impact, Arial Black, sans-serif" font-size="34" '
+            'font-weight="900" fill="#fff" stroke="#b71c1c" stroke-width="5" paint-order="stroke">BOOM!</text></svg>')
 
 
 _STYLE = """
-html,body{margin:0;background:transparent;font-family:system-ui}
-.scene{position:relative;width:640px;max-width:100%;height:230px;
-margin:auto;overflow:hidden;border-radius:14px;
-background:linear-gradient(#8ccbff,#e8f5ff 66%)}
-.scene.night{background:linear-gradient(#10182e,#314767 66%)}
-.scene.evening{background:linear-gradient(#514275,#d87987 38%,#ffc47d 66%)}
+html,body{margin:0;background:transparent;font-family:system-ui,-apple-system,Segoe UI,sans-serif}
+.scene{position:relative;width:640px;max-width:100%;height:230px;margin:0 auto;overflow:hidden;border-radius:14px;
+  background:linear-gradient(#8ccbff,#e8f5ff 66%)}
+.scene.night {
+  background:
+    radial-gradient(circle at 12% 17%, #fff 1px, transparent 2px),
+    radial-gradient(circle at 26% 30%, #b9d6ff 1px, transparent 2px),
+    radial-gradient(circle at 42% 11%, #fff 1px, transparent 2px),
+    radial-gradient(circle at 58% 25%, #b9d6ff 1px, transparent 2px),
+    radial-gradient(circle at 85% 15%, #fff 1px, transparent 2px),
+    linear-gradient(#10182e, #314767 66%);
+}
+.night .road { background: #292e39; }
+
+.scene.evening {
+  background: linear-gradient(#514275, #d87987 38%, #ffc47d 66%);
+}
+.evening .road {background: #3d3745;}
+
+.celestial {
+  position: absolute;
+  top: 6px;
+  left: 70%;
+  font-size: 34px;
+  line-height: 1;
+}
+.stage{position:absolute;inset:0}
 .road{position:absolute;left:0;right:0;bottom:0;height:84px;background:#4a4f57}
 .road::before{content:"";position:absolute;left:0;right:0;top:0;height:4px;background:#2f3338}
 .lane{position:absolute;left:0;right:0;bottom:36px;height:5px;
-background:repeating-linear-gradient(90deg,#f5f5f5 0 34px,transparent 34px 68px)}
+  background:repeating-linear-gradient(90deg,#f5f5f5 0 34px,transparent 34px 68px)}
 .veh{position:absolute;bottom:74px;width:170px;height:85px}
 .veh svg{display:block}
 .flip svg{transform:scaleX(-1)}
 .wheel{transform-box:fill-box;transform-origin:center;animation:spin .45s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-.tag,.note{position:absolute;top:8px;padding:2px 10px;border-radius:12px;
-font-size:13px;font-weight:700;z-index:5}
-.tag{left:10px;color:#33475b;background:#fff}
-.note{right:10px;color:#fff;background:#2e9e5b}
-.weather-rain::after,.weather-storm::after{
-content:"";position:absolute;inset:0;pointer-events:none;z-index:3;
-background:linear-gradient(115deg,transparent 44%,rgba(225,240,255,.52) 50%,transparent 56%) 0 0/17px 29px;
-animation:rain-fall .55s linear infinite}
-.weather-storm::after{background-color:rgba(19,29,51,.38)}
-.weather-fog::after{content:"";position:absolute;inset:0;z-index:3;
-background:linear-gradient(0deg,transparent 8%,rgba(234,241,246,.78) 48%,rgba(234,241,246,.28) 90%)}
-@keyframes rain-fall{to{background-position:-17px 29px}}
-.surface-wet .road{background:linear-gradient(#353d49,#60788a,#394552)}
-.surface-icy .road{background:linear-gradient(#738a9b,#a9c7d8,#647e92)}
-.surface-damaged .road{background:repeating-linear-gradient(156deg,#45434a 0 38px,#25242a 39px 41px,#555259 42px 72px)}
-.quality-fair .lane{opacity:.68}
-.quality-poor .lane{opacity:.38}
-.headlight-beam{display:none}
-.headlights .headlight-beam{display:inline;fill:#fff3af;opacity:.3}
-.headlights .headlight-bulb{fill:#fff8d2;filter:drop-shadow(0 0 4px #ffe36e)}
+.tag{position:absolute;left:10px;top:8px;font-size:13px;font-weight:600;color:#33475b;background:rgba(255,255,255,.75);
+  padding:2px 10px;border-radius:12px;z-index:5}
+.note{position:absolute;right:10px;top:8px;font-size:13px;font-weight:700;padding:2px 10px;border-radius:12px;z-index:5}
+
+/* Weather overlays */
+.weather-rain::after,
+.weather-storm::after,
+.weather-fog::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.weather-rain::after,
+.weather-storm::after {
+  background: linear-gradient(
+    115deg, transparent 44%, rgba(225, 240, 255, .52) 50%, transparent 56%
+  ) 0 0 / 17px 29px;
+  animation: rain-fall .55s linear infinite;
+}
+
+.weather-storm::after {
+  background-color: rgba(19, 29, 51, .38);
+  background-size: 11px 20px;
+  animation-duration: .25s;
+}
+
+.weather-fog::after {
+  background: linear-gradient(
+    0deg, transparent 8%, rgba(234, 241, 246, .78) 48%, rgba(234, 241, 246, .28) 90%
+  );
+}
+
+@keyframes rain-fall {
+  to { background-position: -17px 29px; }
+}
+
+/* Dry uses the existing asphalt. Wet, icy and damaged have separate textures. */
+.surface-wet .road { background: linear-gradient(#353d49, #60788a, #394552); }
+.surface-icy .road { background: linear-gradient(#738a9b, #a9c7d8, #647e92); }
+.surface-damaged .road {
+  background: repeating-linear-gradient(
+    156deg, #45434a 0 38px, #25242a 39px 41px, #555259 42px 72px
+  );
+}
+
+/* Good uses the existing lane markings. Fair and poor show more wear. */
+.quality-fair .lane { opacity: .68; }
+.quality-poor .lane { opacity: .38; }
+.quality-poor .road::after {
+  content: "";
+  position: absolute;
+  inset: 12px 0 5px;
+  background:
+    radial-gradient(ellipse at 22% 65%, #25262a 0 15px, transparent 17px),
+    radial-gradient(ellipse at 68% 28%, #25262a 0 11px, transparent 13px),
+    radial-gradient(ellipse at 86% 73%, #25262a 0 18px, transparent 20px);
+}
+
+/* Lights move with the vehicle and flip with the oncoming vehicle. */
+.veh > svg { overflow: visible; }
+.headlight-beam { display: none; }
+.headlights .headlight-beam {
+  display: inline;
+  fill: #fff3af;
+  opacity: .30;
+}
+.headlights .headlight-bulb {fill: #fff8d2;filter: drop-shadow(0 0 4px #ffe36e);}
 """
 
 _CRASH_CSS = """
-.note{background:#d64545}
 .vehA{left:-180px;animation:vehA 5s linear infinite}
 .vehB{left:650px;animation:vehB 5s linear infinite}
-@keyframes vehA{
-0%{left:-180px;opacity:0}3%{opacity:1}
-38%{left:160px}41%{left:148px;transform:rotate(-4deg)}
-48%{left:96px;transform:rotate(-10deg)}
-55%,90%{left:104px;transform:rotate(-7deg)}
-100%{left:104px;opacity:0}}
-@keyframes vehB{
-0%{left:650px;opacity:0}3%{opacity:1}
-38%{left:310px}41%{left:322px;transform:rotate(4deg)}
-48%{left:374px;transform:rotate(10deg)}
-55%,90%{left:366px;transform:rotate(7deg)}
-100%{left:366px;opacity:0}}
-.boom{position:absolute;left:320px;top:100px;z-index:4}
+@keyframes vehA{0%{left:-180px;opacity:0;transform:rotate(0)}3%{opacity:1}38%{left:160px;transform:rotate(0)}
+ 41%{left:148px;transform:rotate(-4deg)}48%{left:96px;transform:rotate(-10deg)}55%{left:104px;transform:rotate(-7deg)}
+ 90%{left:104px;opacity:1;transform:rotate(-7deg)}100%{left:104px;opacity:0;transform:rotate(-7deg)}}
+@keyframes vehB{0%{left:650px;opacity:0;transform:rotate(0)}3%{opacity:1}38%{left:310px;transform:rotate(0)}
+ 41%{left:322px;transform:rotate(4deg)}48%{left:374px;transform:rotate(10deg)}55%{left:366px;transform:rotate(7deg)}
+ 90%{left:366px;opacity:1;transform:rotate(7deg)}100%{left:366px;opacity:0;transform:rotate(7deg)}}
+.boom{position:absolute;left:320px;top:100px;width:0;height:0;z-index:4}
 .boom svg{position:absolute;left:-95px;top:-95px;opacity:0;animation:boom 5s linear infinite}
-@keyframes boom{
-0%,38%{opacity:0;transform:scale(.1)}
-41%,75%{opacity:1;transform:scale(1.1)}
-88%,100%{opacity:0}}
+@keyframes boom{0%,38%{opacity:0;transform:scale(.1) rotate(0)}41%{opacity:1;transform:scale(1.25) rotate(8deg)}
+ 48%{opacity:1;transform:scale(1) rotate(-4deg)}75%{opacity:1;transform:scale(1.06) rotate(2deg)}
+ 88%{opacity:0;transform:scale(1.12)}100%{opacity:0}}
 .flash{position:absolute;inset:0;background:#fff;opacity:0;z-index:6;animation:flash 5s linear infinite}
-@keyframes flash{0%,38%,100%{opacity:0}40%{opacity:.85}47%{opacity:0}}
+@keyframes flash{0%,38%{opacity:0}40%{opacity:.85}47%{opacity:0}100%{opacity:0}}
 .stage{animation:shake 5s linear infinite}
-@keyframes shake{
-0%,39%,100%{transform:none}
-41%{transform:translate(-7px,3px)}
-43%{transform:translate(7px,-3px)}
-45%{transform:translate(-4px,2px)}
-47%{transform:translate(3px,-2px)}}
-.puff{position:absolute;top:118px;width:46px;height:46px;border-radius:50%;
-background:rgba(80,80,80,.6);opacity:0;z-index:3;animation:puff 5s linear infinite}
-@keyframes puff{
-0%,40%{opacity:0;transform:scale(.3)}
-47%{opacity:.75}
-85%{opacity:0;transform:translateY(-70px) scale(1.8)}}
+@keyframes shake{0%,39%{transform:none}41%{transform:translate(-7px,3px)}43%{transform:translate(7px,-3px)}
+ 45%{transform:translate(-4px,2px)}47%{transform:translate(3px,-2px)}49%,100%{transform:none}}
+.puff{position:absolute;top:118px;width:46px;height:46px;border-radius:50%;background:rgba(80,80,80,.6);opacity:0;
+  z-index:3;animation:puff 5s linear infinite}
+@keyframes puff{0%,40%{opacity:0;transform:translateY(0) scale(.3)}47%{opacity:.75}
+ 85%{opacity:0;transform:translateY(var(--dy)) scale(1.8)}100%{opacity:0}}
+.note{color:#fff;background:#d64545}
 """
 
 _SAFE_CSS = """
 .lane{animation:lane .6s linear infinite}
 @keyframes lane{to{background-position:-68px 0}}
-.vehS{left:calc(50% - 85px);bottom:32px;animation:bob .35s ease-in-out infinite alternate}
-@keyframes bob{to{transform:translateY(-2px)}}
+.vehS {left: calc(50% - 85px);bottom: 32px;animation: bob .35s ease-in-out infinite alternate}
+@keyframes bob{from{transform:translateY(0)}to{transform:translateY(-2px)}}
 .deco{position:absolute;line-height:1;animation:deco linear infinite}
 @keyframes deco{from{left:670px}to{left:-80px}}
+.note{color:#fff;background:#2e9e5b}
 """
 
 
 def animation_html(kind, major, conditions):
-
+    """Render the selected road and weather with the predicted outcome."""
     kind = kind if kind in VEHICLE_COLORS else "Car"
 
     time_of_day = conditions["time_of_day"]
@@ -898,101 +926,79 @@ def animation_html(kind, major, conditions):
 
     night = time_of_day == "Night"
     evening = time_of_day == "Evening"
-
-    headlights = (
+    headlights_on = (
         night or evening
         or light in {"Dusk_Dawn", "Dark_Lit", "Dark_Unlit"}
         or weather in {"Rain", "Fog", "Storm"}
     )
 
-    classes = [
+    scene_classes = [
         "scene",
         f"weather-{weather.lower()}",
         f"surface-{surface.lower()}",
         f"quality-{quality.lower()}",
     ]
-
-    if headlights:
-        classes.append("headlights")
+    if headlights_on:
+        scene_classes.append("headlights")
 
     sky = ""
-
     if night:
-        classes.append("night")
+        scene_classes.append("night")
         if weather == "Clear":
-            sky = '<div class="celestial">🌙</div>'
-
+            sky = '<div class="celestial" aria-hidden="true">🌙</div>'
     elif evening:
-        classes.append("evening")
+        scene_classes.append("evening")
         if weather == "Clear":
-            sky = '<div class="celestial">🌅</div>'
-
+            sky = '<div class="celestial" aria-hidden="true">🌅</div>'
     elif weather == "Clear" and not major:
-        sky = '<div class="celestial">☀️</div>'
+        sky = '<div class="celestial" aria-hidden="true">☀️</div>'
 
-    scene_class = " ".join(classes)
-
+    scene_class = " ".join(scene_classes)
     mine = vehicle_svg(kind, VEHICLE_COLORS[kind])
 
     if major:
-
         other = vehicle_svg(kind, OTHER_COLORS)
-
         puffs = "".join(
-            f'<div class="puff" style="left:{x}px"></div>'
-            for x in (292, 328, 362)
+            f'<div class="puff" style="left:{x}px;--dy:{dy}px"></div>'
+            for x, dy in ((292, -70), (328, -92), (362, -60))
         )
-
         body = (
             '<div class="flash"></div><div class="stage">'
             '<div class="road"><div class="lane"></div></div>'
             f'<div class="veh vehA">{mine}</div>'
-            f'<div class="veh vehB flip">{other}</div>'
-            f'{puffs}<div class="boom">{_boom_svg()}</div></div>'
-            f'<div class="tag">{kind}</div>'
-            '<div class="note">Major accident</div>'
+            f'<div class="veh vehB flip">{other}</div>{puffs}'
+            f'<div class="boom">{_boom_svg()}</div></div>'
+            f'<div class="tag">{kind}</div><div class="note">Major accident</div>'
         )
-
         css = _STYLE + _CRASH_CSS
-
     else:
-
         decorations = [
-            ("🌳", 84, 54, 5),
-            ("🌳", 84, 44, 7),
-            ("🪧", 84, 30, 9),
+            ("🌳", 84, 54, 5, 0),
+            ("🌳", 84, 44, 5, 2.4),
+            ("🪧", 84, 30, 5, 4),
         ]
-
         if not night:
-
-            sky = '<div class="celestial">☀️</div>'
-
+            sky = '<div class="celestial" aria-hidden="true">☀️</div>'
             decorations.extend([
-                ("☁️", 140, 46, 17),
-                ("☁️", 168, 38, 23),
-                ("☁️", 118, 34, 29),
+                ("☁️", 140, 46, 17, 3),
+                ("☁️", 168, 38, 23, 11),
+                ("☁️", 118, 34, 29, 20),
             ])
 
         scenery = "".join(
             f'<div class="deco" style="bottom:{b}px;font-size:{s}px;'
-            f'animation-duration:{d}s">{emoji}</div>'
-            for emoji, b, s, d in decorations
+            f'animation-duration:{d}s;animation-delay:-{delay}s">{emoji}</div>'
+            for emoji, b, s, d, delay in decorations
         )
-
         body = (
             f'<div class="stage">{scenery}'
             '<div class="road"><div class="lane"></div></div>'
             f'<div class="veh vehS">{mine}</div></div>'
-            f'<div class="tag">{kind}</div>'
-            '<div class="note">Safe journey ✔</div>'
+            f'<div class="tag">{kind}</div><div class="note">Safe journey ✔</div>'
         )
-
         css = _STYLE + _SAFE_CSS
 
-    return (
-        f"<style>{css}</style>"
-        f"<div class='{scene_class}'>{sky}{body}</div>"
-    )
+    return f"<style>{css}</style><div class='{scene_class}'>{sky}{body}</div>"
 
 # ============================================================
 # 8. EDA FUNCTIONS
@@ -1531,17 +1537,17 @@ def final_per_class(frame):
         )
     )
 
-    if "Fine-tuned" in stages:
-        final_stage = "Fine-tuned"
-
-    elif "Final Model" in stages:
-        final_stage = "Final Model"
-
-    elif "Baseline" in stages:
-        final_stage = "Baseline"
-
-    else:
-        final_stage = stages[-1]
+    preferred_stages = [
+        "Fine-tuned + threshold",
+        "Fine-tuned",
+        "Fine-tuned (argmax)",
+        "Final Model",
+        "Baseline",
+    ]
+    final_stage = next(
+        (stage for stage in preferred_stages if stage in stages),
+        stages[-1],
+    )
 
     return frame.xs(
         final_stage,
@@ -1770,8 +1776,9 @@ def render_all_models_comparison():
     )
 
     st.caption(
-        "KNN uses its baseline result. "
-        "Other models use their latest available results. "
+        "KNN uses its baseline result. XGBoost uses the fine-tuned result "
+        "with its Major threshold when available. Other models use their "
+        "latest available results. "
         "KNN is evaluated on a stratified test sample. "
         "Precision, recall and F1 are macro averages."
     )
@@ -1800,19 +1807,18 @@ def render_all_models_comparison():
 
         if "Model" in summary.columns:
 
-            chosen = summary[
-                summary["Model"] == "Fine-tuned"
+            preferred_stages = [
+                "Fine-tuned + threshold",
+                "Fine-tuned",
+                "Fine-tuned (argmax)",
+                "Final Model",
+                "Baseline",
             ]
-
-            if chosen.empty:
-                chosen = summary[
-                    summary["Model"] == "Final Model"
-                ]
-
-            if chosen.empty:
-                chosen = summary[
-                    summary["Model"] == "Baseline"
-                ]
+            chosen = pd.DataFrame()
+            for stage in preferred_stages:
+                chosen = summary[summary["Model"] == stage]
+                if not chosen.empty:
+                    break
 
             if chosen.empty:
                 chosen = summary.tail(1)
@@ -2285,10 +2291,11 @@ with tab_predict:
                 "Minor": st.warning,
                 "Major": st.error,
             }
+            pred_idx = classes.index(int(prediction))
 
             show_result[label](
                 f"Predicted severity: {label} "
-                f"(confidence: {proba.max():.1%})"
+                f"(confidence: {proba[pred_idx]:.1%})"
             )
 
             cols = st.columns(len(classes))
