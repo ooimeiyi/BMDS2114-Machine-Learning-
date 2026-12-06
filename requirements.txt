@@ -1,5 +1,6 @@
 altair
 joblib
+matplotlib
 numpy
 pandas
 pyarrow

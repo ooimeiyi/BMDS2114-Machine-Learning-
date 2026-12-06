@@ -4,8 +4,8 @@ Training rows: 25,000 of 8,000,000 train rows (stratified sample)
 Evaluation rows: 2,000,000 of 2,000,000 held-out test rows (stratified sample)
 Settings: k=15, weights=distance, metric=euclidean
 Metrics: {'accuracy': 0.8119345, 'precision_macro': 0.6993815838759353, 'recall_macro': 0.5662169803962994, 'f1_macro': 0.6066012543738957, 'f1_weighted': 0.7825636088546376, 'roc_auc_macro': 0.8768833667904676}
-Fit seconds: 0.2
-Prediction seconds: 120.3
+Fit seconds: 0.3
+Prediction seconds: 264.3
 
 Classification report
               precision    recall  f1-score   support
@@ -18,4 +18,4 @@ Classification report
    macro avg     0.6994    0.5662    0.6066   2000000
 weighted avg     0.7799    0.8119    0.7826   2000000
 
-Total seconds: 133.3
+Total seconds: 293.4
