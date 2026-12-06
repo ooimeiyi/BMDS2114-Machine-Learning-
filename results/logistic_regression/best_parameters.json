@@ -4,8 +4,5 @@
         "class_weight": null
     },
     "minor_threshold": 0.35,
-    "major_threshold": 0.475,
-    "objective": "mean4",
-    "max_iter": 300,
-    "tolerance": 0.01
+    "major_threshold": 0.475
 }

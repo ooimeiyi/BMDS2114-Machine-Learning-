@@ -1,4 +1,4 @@
-,Pred_No_Accident,Pred_Minor,Pred_Major
+,Predicted_No_Accident,Predicted_Minor,Predicted_Major
 Actual_No_Accident,1370118,115661,2441
 Actual_Minor,118011,190468,37606
 Actual_Major,3998,52635,109062
