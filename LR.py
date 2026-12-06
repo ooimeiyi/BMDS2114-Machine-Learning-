@@ -1,5 +1,4 @@
-
-"""Logistic Regression: tuning, threshold search and final evaluation."""
+"""Logistic Regression: GridSearchCV tuning, threshold search and final evaluation."""
 
 import gc
 import json
@@ -18,7 +17,9 @@ from sklearn.metrics import (
     roc_curve, auc
 )
 from sklearn.preprocessing import label_binarize
-from sklearn.model_selection import StratifiedKFold, cross_val_predict, train_test_split
+from sklearn.model_selection import (
+    GridSearchCV, StratifiedKFold, cross_val_predict, train_test_split
+)
 
 from preprocessing import load_split, TARGET_NAMES
 
@@ -31,15 +32,14 @@ BATCH_SIZE = 100_000
 THRESHOLD_GRID = np.round(np.arange(0.20, 0.61, 0.025), 3)
 OBJECTIVE = "mean4"
 MIN_GAIN = 0.0005
+CV_FOLDS = 3
 OUT = Path("results/logistic_regression")
 
 CLASSES = np.array([0, 1, 2])
-CANDIDATES = [
-    {"C": 0.1, "class_weight": None},
-    {"C": 1.0, "class_weight": None},
-    {"C": 3.0, "class_weight": None},
-    {"C": 1.0, "class_weight": "balanced"},
-]
+PARAM_GRID = {
+    "C": [0.1, 1.0, 3.0],
+    "class_weight": [None, "balanced"],
+}
 
 
 # MODEL
@@ -138,6 +138,30 @@ def make_validation_sample(X_train, y_train):
     return X_sample, y_sample, X_fit, X_val, y_fit, y_val
 
 
+# GRID SEARCH
+def scorer(model, X, y):
+    pred = model.predict(X)
+    return objective({
+        "Accuracy": accuracy_score(y, pred),
+        "Precision": precision_score(y, pred, average="macro", zero_division=0),
+        "Recall": recall_score(y, pred, average="macro", zero_division=0),
+        "Macro F1": f1_score(y, pred, average="macro", zero_division=0),
+    })
+
+
+def grid_search(X, y, param_grid):
+    search = GridSearchCV(
+        create_model(), param_grid, scoring=scorer,
+        cv=StratifiedKFold(CV_FOLDS, shuffle=True, random_state=42),
+        n_jobs=1, refit=False
+    )
+    search.fit(X, y)
+    print(pd.DataFrame(search.cv_results_)[
+        ["param_C", "param_class_weight", "mean_test_score", "std_test_score"]
+    ].round(4).to_string(index=False))
+    return search.best_params_
+
+
 # TRAINING AND TUNING
 def run_baseline(X_fit, y_fit, X_val, y_val, scored_on):
     print("\n[3/6] Baseline...")
@@ -149,46 +173,23 @@ def run_baseline(X_fit, y_fit, X_val, y_val, scored_on):
 
 
 def tune_candidates(X_fit, y_fit, X_val, y_val, scored_on):
-    print("\n[4/6] Tuning...")
-    rows, best_score, best_params = [], -1, None
-
-    for i, params in enumerate(CANDIDATES, 1):
-        print(f"Candidate {i}/{len(CANDIDATES)}: {params}")
-        model = create_model(**params).fit(X_fit, y_fit)
-        prob = model.predict_proba(X_val)
-        m = metrics(y_val, decide(prob), prob)
-        score = objective(m)
-        rows.append({"Stage": f"Tuned {i}", "Scored on": scored_on, **m})
-        print(f"Score ({OBJECTIVE}): {score:.4f} | Macro F1: {m['Macro F1']:.4f}")
-
-        if score > best_score:
-            best_score, best_params = score, params.copy()
-        del model, prob
-        gc.collect()
-
-    return best_params, rows
+    print("\n[4/6] GridSearchCV tuning...")
+    best_params = grid_search(X_fit, y_fit, PARAM_GRID)
+    print("Best parameters:", best_params)
+    prob = create_model(**best_params).fit(X_fit, y_fit).predict_proba(X_val)
+    return best_params, [{"Stage": "Tuned (GridSearchCV)", "Scored on": scored_on,
+                          **metrics(y_val, decide(prob), prob)}]
 
 
 def fine_tune(best_params, X_fit, y_fit, X_val, y_val, scored_on):
-    print("\n[5/6] Fine-tuning...")
-    rows, best_score, fine_params = [], -1, best_params.copy()
-
-    for C in sorted({best_params["C"]/2, best_params["C"], best_params["C"]*2}):
-        model = create_model(C=C, class_weight=best_params["class_weight"]).fit(X_fit, y_fit)
-        prob = model.predict_proba(X_val)
-        m = metrics(y_val, decide(prob), prob)
-        score = objective(m)
-        rows.append({"Stage": f"Fine C={C}", "Scored on": scored_on, **m})
-        print(f"C={C}: score={score:.4f} | Macro F1={m['Macro F1']:.4f}")
-
-        if score > best_score:
-            best_score = score
-            fine_params = {"C": C, "class_weight": best_params["class_weight"]}
-        del model, prob
-        gc.collect()
-
+    print("\n[5/6] Fine-tuning (GridSearchCV)...")
+    C = best_params["C"]
+    fine_grid = {"C": sorted({C / 2, C, C * 2}), "class_weight": [best_params["class_weight"]]}
+    fine_params = grid_search(X_fit, y_fit, fine_grid)
     print("Best parameters:", fine_params)
-    return fine_params, rows
+    prob = create_model(**fine_params).fit(X_fit, y_fit).predict_proba(X_val)
+    return fine_params, [{"Stage": "Fine-tuned (GridSearchCV)", "Scored on": scored_on,
+                          **metrics(y_val, decide(prob), prob)}]
 
 
 # THRESHOLD SEARCH

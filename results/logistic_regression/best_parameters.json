@@ -1,6 +1,6 @@
 {
     "best_parameters": {
-        "C": 3.0,
+        "C": 6.0,
         "class_weight": null
     },
     "minor_threshold": 0.35,
