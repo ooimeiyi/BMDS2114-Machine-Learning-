@@ -1,15 +1,17 @@
-Original XGBoost vs fine-tuned XGBoost
+XGBoost baseline, fine-tuned XGBoost, and RF + XGBoost ensemble
 Fine-tuning used 1,000,000 stratified rows from the training split.
-The best settings from cross-validation were used for the fine-tuned model.
-Selected fine-tuned parameters: {'subsample': 0.8, 'reg_lambda': 5.0, 'reg_alpha': 0.01, 'n_estimators': 250, 'min_child_weight': 5, 'max_depth': 6, 'learning_rate': 0.05, 'gamma': 0, 'colsample_bytree': 0.65}
+Selected XGBoost parameters: {'subsample': 0.8, 'reg_lambda': 2.0, 'reg_alpha': 0.1, 'n_estimators': 350, 'min_child_weight': 3, 'max_depth': 6, 'learning_rate': 0.05, 'gamma': 0.7, 'colsample_bytree': 0.95}
+Selected Random Forest parameters: {'n_estimators': 100, 'min_samples_split': 10, 'min_samples_leaf': 4, 'max_features': 0.7, 'max_depth': None}
+Random Forest fit used 250,000 stratified training rows.
+Class weights: XGBoost baseline=balanced, XGBoost fine-tuned=balanced; Random Forest=None (chosen on validation mean4).
+CV F1 reports unweighted macro F1; balanced sample weights are used only when fitting.
+Ensemble probabilities use 50% Random Forest and 50% XGBoost.
+XGBoost feature-importance and SHAP plots use 5,000 stratified test rows.
+Ensemble incorrect predictions: 343,855; feature profile is saved as a plot.
 
-Fine-tuned Major threshold: 0.542179 (validation Major F1: 0.7086)
-Note: 'Fine-tuned + threshold' uses the Major threshold; the other rows use argmax.
-CV F1 is computed with argmax, so it is not directly comparable to the threshold row.
+                   模型  Accuracy  Precision  Recall  Macro F1  Weighted F1  ROC AUC  CV F1
+     XGBoost baseline    0.7816     0.6611  0.7427    0.6908       0.7982   0.9034 0.6910
+   XGBoost fine-tuned    0.7817     0.6624  0.7439    0.6919       0.7985   0.9044 0.6922
+RF + XGBoost ensemble    0.8281     0.7027  0.7265    0.7138       0.8298   0.9145      —
 
-                 Model  Accuracy  Precision  Recall     F1  F1 weighted  ROC AUC  CV F1
-              Baseline    0.7816     0.6611  0.7427 0.6908       0.7982   0.9034  0.691
-   Fine-tuned (argmax)    0.7809     0.6624  0.7438 0.6917       0.7980   0.9043  0.742
-Fine-tuned + threshold    0.7837     0.6767  0.7423 0.6991       0.8013   0.9043  0.742
-
-Total run time: 32.4 min
+Total run time: 46.4 min

@@ -1,0 +1,28 @@
+{
+  "random_forest_best_parameters": {
+    "n_estimators": 100,
+    "min_samples_split": 10,
+    "min_samples_leaf": 4,
+    "max_features": 0.7,
+    "max_depth": null
+  },
+  "selected_class_weight": {
+    "class_weight": null,
+    "validation_mean4": 0.7350268505530559
+  },
+  "class_weight_candidates": [
+    {
+      "class_weight": null,
+      "validation_mean4": 0.7350268505530559
+    },
+    {
+      "class_weight": "balanced",
+      "validation_mean4": 0.7267775064035278
+    }
+  ],
+  "validation_metric": "mean4: accuracy, macro precision, macro recall, macro F1",
+  "selected_weight_cv_f1": 0.6973041906394212,
+  "parameter_search_cv_f1_unweighted": 0.6973041906394212,
+  "tuning_rows": 80000,
+  "final_fit_rows": 250000
+}

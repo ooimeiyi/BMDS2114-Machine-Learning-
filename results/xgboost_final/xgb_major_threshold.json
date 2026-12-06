@@ -1,7 +1,0 @@
-{
-  "threshold": 0.5421785116195679,
-  "validation_major_f1": 0.7086329936411851,
-  "search_cv_f1": 0.7419870347239607,
-  "rescored_cv_f1": 0.6920944371083365,
-  "objective": "maximize Major one-vs-rest F1 on a training validation holdout"
-}

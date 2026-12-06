@@ -1,0 +1,9 @@
+Random Forest fine-tuned evaluation
+Selected parameters: {'n_estimators': 100, 'min_samples_split': 10, 'min_samples_leaf': 4, 'max_features': 0.7, 'max_depth': None}
+Selected class weight: None
+Weight validation candidates: [{'class_weight': None, 'validation_mean4': 0.7350268505530559}, {'class_weight': 'balanced', 'validation_mean4': 0.7267775064035278}]
+Tuning rows: 80,000; final fit rows: 250,000
+CV F1 is unweighted macro F1; sample weights affect model fitting only.
+
+                   Model  Accuracy  Precision  Recall     F1  F1 weighted  ROC AUC  CV F1
+Random Forest fine-tuned    0.8384      0.726  0.6777 0.6976        0.828   0.9131 0.6973
