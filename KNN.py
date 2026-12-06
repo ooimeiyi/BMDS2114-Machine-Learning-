@@ -25,7 +25,7 @@ from sklearn.neighbors import KNeighborsClassifier
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from preprocessing import TARGET_NAMES, load_split
+from preprocessing import NOMINAL, TARGET_NAMES, load_split
 
 HERE = Path(__file__).resolve().parent
 RESULT_DIR = HERE / "results" / "knn"
@@ -34,6 +34,8 @@ FIT_ROWS = 25_000
 EVAL_ROWS = None
 PREDICT_BATCH_ROWS = 250
 N_NEIGHBORS = 15
+IMPORTANCE_ROWS = 2_000
+IMPORTANCE_REPEATS = 3
 LABELS = [0, 1, 2]
 NAMES = [TARGET_NAMES[i] for i in LABELS]
 
@@ -56,6 +58,48 @@ def predict_in_batches(model, X):
         parts.append(model.predict_proba(batch))
     probs = np.vstack(parts)
     return model.classes_[probs.argmax(axis=1)], probs
+
+
+def save_permutation_importance(model, X_eval, y_eval):
+    """Save grouped permutation importance as macro-F1 decrease."""
+    sample_idx = stratified_rows(y_eval, min(IMPORTANCE_ROWS, len(y_eval)))
+    X_sample = X_eval.iloc[sample_idx].reset_index(drop=True)
+    y_sample = np.asarray(y_eval)[sample_idx]
+    baseline_f1 = f1_score(
+        y_sample, model.predict(X_sample), average="macro", zero_division=0
+    )
+
+    feature_groups = {}
+    for column in X_sample.columns:
+        column = str(column)
+        group = next(
+            (name for name in NOMINAL if column.startswith(name + "_")),
+            None,
+        )
+        if group is None and column.endswith(("_sin", "_cos")):
+            group = column.rsplit("_", 1)[0]
+        feature_groups.setdefault(group or column, []).append(column)
+
+    rng = np.random.default_rng(RANDOM_STATE)
+    rows = []
+    for feature, columns in feature_groups.items():
+        drops = []
+        for _ in range(IMPORTANCE_REPEATS):
+            shuffled_rows = rng.permutation(len(X_sample))
+            shuffled = X_sample.copy()
+            shuffled.loc[:, columns] = X_sample.iloc[shuffled_rows][columns].to_numpy()
+            shuffled_f1 = f1_score(
+                y_sample, model.predict(shuffled), average="macro", zero_division=0
+            )
+            drops.append(baseline_f1 - shuffled_f1)
+        rows.append({
+            "Feature": feature,
+            "Importance": max(0.0, float(np.mean(drops))),
+        })
+
+    importance = pd.DataFrame(rows).sort_values("Importance", ascending=False)
+    importance.to_csv(RESULT_DIR / "knn_feature_importance.csv", index=False)
+    return importance
 
 
 def save_model_plots(y_true, predictions, probabilities):
@@ -143,6 +187,7 @@ def main():
     pd.DataFrame(confusion_matrix(y_eval, pred, labels=LABELS),
                  index=NAMES, columns=NAMES).to_csv(RESULT_DIR / "knn_confusion.csv")
     save_model_plots(y_eval, pred, probs)
+    save_permutation_importance(model, X_eval, y_eval)
     joblib.dump(model, RESULT_DIR / "knn_baseline.joblib", compress=3)
 
     text = ("K-nearest-neighbors baseline evaluation\n\n"
