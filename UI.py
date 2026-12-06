@@ -39,7 +39,7 @@ XGB_ANALYSIS_DIR = HERE / "results" / "xgboost_final"
 
 MLP_STAGES = { "Baseline": MLP_DIR / "baseline", "Fine-tuned": MLP_DIR / "tuned", }
 
-MODELS = { "KNN (Baseline)": { "model": HERE / "results" / "knn" / "knn_baseline.joblib", "summary": HERE / "results" / "knn" / "knn_results_summary.csv", "per_class": HERE / "results" / "knn" / "knn_per_class.csv", },  "Logistic Regression": { "model": HERE / "results" / "logistic_regression" / "logistic_regression_model.joblib", "summary": HERE / "results" / "logistic_regression" / "lr_results_summary.csv", "per_class": HERE / "results" / "logistic_regression" / "lr_per_class.csv", "importance": HERE / "results" / "logistic_regression" / "feature_importance.csv", },  "XGBoost": { "model": HERE / "results" / "xgboost_final" / "xgb_rf_ensemble.joblib", "summary": HERE / "results" / "xgboost_final" / "xgb_results_summary.csv", "per_class": HERE / "results" / "xgboost_final" / "xgb_per_class.csv", },  "MLP": { "model": HERE / "results" / "mlp" / "final_model.joblib", "summary": HERE / "results" / "mlp" / "results_summary.csv", "per_class": HERE / "results" / "mlp" / "per_class.csv", }, }
+MODELS = { "KNN (Baseline)": { "model": HERE / "results" / "knn" / "knn_baseline.joblib", "summary": HERE / "results" / "knn" / "knn_results_summary.csv"},  "Logistic Regression": { "model": HERE / "results" / "logistic_regression" / "logistic_regression_model.joblib", "summary": HERE / "results" / "logistic_regression" / "lr_results_summary.csv", "importance": HERE / "results" / "logistic_regression" / "feature_importance.csv", },  "XGBoost": { "model": HERE / "results" / "xgboost_final" / "xgb_rf_ensemble.joblib", "summary": HERE / "results" / "xgboost_final" / "xgb_results_summary.csv", },  "MLP": { "model": HERE / "results" / "mlp" / "final_model.joblib", "summary": HERE / "results" / "mlp" / "results_summary.csv", }, }
 
 METRICS = ["Accuracy", "Precision", "Recall", "F1"]
 
@@ -221,24 +221,6 @@ def score_random_scenarios(model_name, mtime, seed, n):
     raw["Predicted"] = [ TARGET_NAMES[int(code)] for code in predictions ]
 
     return raw
-
-
-def common_conditions(scen, group):
-
-    rows = []
-
-    for col in list(CAT_LEVELS) + list(CATEGORICAL_NUM):
-
-        major_share = ( group[col].astype(str) .value_counts(normalize=True) )
-
-        all_share = ( scen[col].astype(str) .value_counts(normalize=True) )
-
-        level = major_share.index[0]
-
-        rows.append({ "Feature": col, "Most common level": level, "Share in Major scenarios": major_share.iloc[0], "Share in all scenarios": all_share[level], "Lift": major_share.iloc[0] / all_share[level], })
-
-    return pd.DataFrame(rows).sort_values( "Lift", ascending=False )
-
 
 def level_effects(scen):
 
@@ -797,153 +779,120 @@ def correlation_heatmap(df):
 def read_model_summary(name):
 
     if name != "MLP":
-
         path = MODELS[name]["summary"]
-
         if path.is_file():
-            return pd.read_csv(path)
+            df = pd.read_csv(path)
+        else:
+            return pd.DataFrame()
+    else:
+        frames = []
 
-        return pd.DataFrame()
+        for stage, folder in MLP_STAGES.items():
+            path = folder / "results_summary.csv"
 
-    frames = []
+            if path.is_file():
+                frame = pd.read_csv(path)
+                frame = frame.drop(columns=["Version"], errors="ignore")
+                frames.append(frame.assign(Model=stage))
 
-    for stage, folder in MLP_STAGES.items():
-
-        path = folder / "results_summary.csv"
-
-        if path.is_file():
-
-            frame = pd.read_csv(path)
-
-            frame = frame.drop( columns=["Version"], errors="ignore" )
-
-            frames.append( frame.assign(Model=stage) )
-
-    return ( pd.concat(frames, ignore_index=True) if frames else pd.DataFrame() )
-
-
-def read_model_per_class(name):
-
-    if name != "MLP":
-
-        path = MODELS[name]["per_class"]
-
-        if not path.is_file():
+        if not frames:
             return pd.DataFrame()
 
-        frame = pd.read_csv(path)
+        df = pd.concat(frames, ignore_index=True)
 
-        # Most model scripts save Stage and Class as two index columns.
-        if "Stage" in frame.columns and "Class" in frame.columns:
+    # Keep only the four required metrics.
+    if "Macro F1" in df.columns:
+        df["F1"] = df["Macro F1"]
 
-            frame = frame.set_index(["Stage", "Class"])
-
-        elif "Class" in frame.columns:
-
-            frame = frame.set_index("Class")
-
-        elif frame.shape[1] >= 2:
-
-            # Handle CSV files saved with unnamed index columns.
-            frame = frame.set_index( list(frame.columns[:2]) )
-
-        return frame.rename( columns={ "precision": "Precision", "recall": "Recall", "f1-score": "F1", "accuracy": "Accuracy" } )
-
-    frames = {}
-
-    for stage, folder in MLP_STAGES.items():
-
-        path = folder / "per_class.csv"
-
-        if path.is_file():
-
-            frame = pd.read_csv( path, index_col="Class" )
-
-            frame = frame.rename( columns={ "precision": "Precision", "recall": "Recall", "f1-score": "F1" } )
-
-            frames[stage] = frame
-
-    return ( pd.concat(frames, names=["Stage", "Class"]) if frames else pd.DataFrame() )
+    return df
 
 
-def stage_chart(summary, metric):
+def all_stage_metrics_chart(summary, metrics):
+    """Compare Accuracy, Precision, Recall and F1."""
 
-    frame = summary[ ["Model", metric] ].rename( columns={ "Model": "Stage", metric: "Value" } )
+    frame = summary[["Model"] + metrics].copy()
 
-    order = frame["Stage"].tolist()
+    frame = frame.melt(
+        id_vars="Model",
+        var_name="Metric",
+        value_name="Score"
+    )
 
-    base = alt.Chart(frame).encode( x=alt.X( "Stage:N", sort=order, title=None, axis=alt.Axis(labelAngle=0) ), y=alt.Y( "Value:Q", scale=alt.Scale(domain=[0, 1]), title=None ) )
+    frame["Score"] = pd.to_numeric(frame["Score"], errors="coerce")
+    frame = frame.dropna(subset=["Score"])
 
-    bars = base.mark_bar().encode( color=alt.Color( "Stage:N", title="Training stage" ) )
+    base = alt.Chart(frame).encode(
+        x=alt.X("Metric:N", sort=metrics, title=None),
+        xOffset="Model:N",
+        y=alt.Y("Score:Q", scale=alt.Scale(domain=[0, 1]), title="Score"),
+        color=alt.Color("Model:N", title="Training stage")
+    )
 
-    labels = base.mark_text( dy=-8, fontSize=11 ).encode( text=alt.Text( "Value:Q", format=".3f" ) )
+    bars = base.mark_bar()
 
-    return (bars + labels).properties( width=560, height=320 )
+    labels = base.mark_text(dy=-8, fontSize=10).encode(
+        text=alt.Text("Score:Q", format=".3f")
+    )
 
+    return (bars + labels).properties(width=650, height=360)
 
-def per_class_stage_chart(frame, metric):
+def render_saved_charts(name):
+    """Display all saved PNG charts for the selected model."""
 
-    frame = frame.copy()
-    frame.index.names = ["Stage", "Class"]
+    folder = MODELS[name]["model"].parent
 
-    long = frame.reset_index()[ ["Stage", "Class", metric] ]
+    if not folder.exists():
+        st.info("No chart folder found.")
+        return
 
-    base = alt.Chart(long).encode( x=alt.X( "Class:N", sort=CLASS_ORDER, title=None, axis=alt.Axis(labelAngle=0) ), xOffset="Stage:N", y=alt.Y( f"{metric}:Q", scale=alt.Scale(domain=[0, 1]), title=None ) )
+    charts = sorted(folder.rglob("*.png"))
 
-    bars = base.mark_bar().encode( color=alt.Color( "Stage:N", title="Training stage" ) )
+    if not charts:
+        st.info("No saved charts available for this model yet.")
+        return
 
-    labels = base.mark_text( dy=-8, fontSize=10 ).encode( text=alt.Text( f"{metric}:Q", format=".3f" ) )
+    st.markdown("### Model visualizations")
 
-    return (bars + labels).properties( width=560, height=340 )
+    for i in range(0, len(charts), 2):
+        cols = st.columns(2)
 
-
-def final_per_class(frame):
-
-    stages = list( dict.fromkeys( frame.index.get_level_values(0) ) )
-
-    preferred_stages = [ "RF + XGBoost ensemble", "XGBoost fine-tuned", "Fine-tuned", "Final Model", "Baseline", ]
-    final_stage = next( (stage for stage in preferred_stages if stage in stages), stages[-1], )
-
-    return frame.xs( final_stage, level=0 )
-
+        for col, chart_path in zip(cols, charts[i:i + 2]):
+            with col:
+                st.image(
+                    str(chart_path),
+                    caption=chart_path.stem.replace("_", " ").title(),
+                    use_container_width=True
+                )
 
 def final_models_chart(table):
+    metrics = [col for col in METRICS if col in table.columns]
 
-    long = table[ METRICS ].reset_index( names="Model" ).melt( id_vars="Model", var_name="Metric", value_name="Value" )
+    long = table[metrics].reset_index(names="Model").melt(
+        id_vars="Model",
+        var_name="Metric",
+        value_name="Score"
+    )
 
-    base = alt.Chart(long).encode( x=alt.X( "Metric:N", sort=METRICS, title=None, axis=alt.Axis(labelAngle=0) ), xOffset="Model:N", y=alt.Y( "Value:Q", scale=alt.Scale(domain=[0, 1]), title=None ) )
+    chart = alt.Chart(long).mark_bar().encode(
+        x=alt.X("Metric:N", title=None),
+        y=alt.Y(
+            "Score:Q",
+            title=None,
+            axis=alt.Axis(format=".3f"),
+            scale=alt.Scale(domain=[0, 1])
+        ),
+        color=alt.Color("Model:N", title="Model"),
+        xOffset="Model:N",
+        tooltip=[
+            alt.Tooltip("Model:N", title="Model"),
+            alt.Tooltip("Metric:N", title="Metric"),
+            alt.Tooltip("Score:Q", title="Score", format=".3f")
+        ]
+    )
 
-    bars = base.mark_bar().encode( color=alt.Color( "Model:N", title=None ) )
-
-    labels = base.mark_text( dy=-8, fontSize=10 ).encode( text=alt.Text( "Value:Q", format=".3f" ) )
-
-    return (bars + labels).properties( width=560, height=340 )
-
-
-def final_per_class_chart(per_class, metric):
-
-    frames = []
-
-    for name, frame in per_class.items():
-
-        temp = frame[[metric]].reset_index( names="Class" )
-
-        temp = temp.rename( columns={metric: "Value"} )
-
-        temp["Model"] = name
-
-        frames.append(temp)
-
-    long = pd.concat( frames, ignore_index=True )
-
-    base = alt.Chart(long).encode( x=alt.X( "Class:N", sort=CLASS_ORDER, title=None, axis=alt.Axis(labelAngle=0) ), xOffset="Model:N", y=alt.Y( "Value:Q", scale=alt.Scale(domain=[0, 1]), title=None ) )
-
-    bars = base.mark_bar().encode( color=alt.Color( "Model:N", title=None ) )
-
-    labels = base.mark_text( dy=-8, fontSize=10 ).encode( text=alt.Text( "Value:Q", format=".3f" ) )
-
-    return (bars + labels).properties( width=560, height=340 )
-
+    return chart.properties(
+        height=350
+    )
 
 # ============================================================
 # 10. COMPARISON PAGES
@@ -951,92 +900,80 @@ def final_per_class_chart(per_class, metric):
 
 def render_model_comparison():
 
-    st.subheader( f"{model_name}: model results" )
-
-    if model_name == "KNN (Baseline)":
-
-        st.caption( "KNN has a baseline result only. " "It trains on a stratified sample and evaluates on the full test split." )
-
-    elif model_name == "XGBoost":
-
-        st.caption( "Prediction uses the RF + XGBoost ensemble. The table compares XGBoost baseline, " "fine-tuned XGBoost, and ensemble results." )
-
-    elif model_name == "Logistic Regression":
-
-        st.caption( "Logistic Regression results are shown using " "the saved training stages." )
-
-    else:
-
-        st.caption( "The comparison shows the available training stages." )
+    st.subheader(f"{model_name}")
 
     summary = read_model_summary(model_name)
 
     if summary.empty:
-
-        st.info( f"No saved results for {model_name} yet. " "Train the model first." )
-
+        st.info(f"No saved results for {model_name} yet. Train the model first.")
         return
 
-    stage_cols = [ col for col in ( ["Model"] + METRICS + ["F1 weighted", "ROC AUC", "CV F1"] ) if col in summary.columns ]
+    # Only show four metrics.
+    metrics = ["Accuracy", "Precision", "Recall", "F1"]
 
-    display_summary = summary[stage_cols].rename(columns={ "Model": "Model", "F1": "Macro F1", "F1 weighted": "Weighted F1", })
-    if model_name == "XGBoost" and "CV F1" in display_summary.columns:
-        display_summary["CV F1"] = display_summary["CV F1"].map( lambda value: "—" if pd.isna(value) else f"{value:.4f}" )
-    st.dataframe( display_summary.round(4), width="stretch", hide_index=True )
+    # Support models that save Macro F1 instead of F1.
+    if "F1" not in summary.columns and "Macro F1" in summary.columns:
+        summary["F1"] = summary["Macro F1"]
 
-    metric = st.radio( "Metric to inspect", ["F1", "Precision", "Recall", "Accuracy"], horizontal=True, key="cmp_metric" )
+    available = [col for col in metrics if col in summary.columns]
 
-    if metric not in summary.columns:
-        st.warning( f"{metric} is not available in this result file." )
+    if "Model" not in summary.columns or not available:
+        st.info("Required comparison metrics are not available.")
         return
 
-    st.markdown( f"### {metric} by training stage" )
+    display_summary = summary[["Model"] + available].copy()
 
-    st.altair_chart( stage_chart(summary, metric) )
+    st.markdown("### Results")
 
-    if metric != "Accuracy":
+    st.dataframe(
+        display_summary.round(4),
+        width="stretch",
+        hide_index=True
+    )
 
-        per_class = read_model_per_class( model_name )
+    st.markdown("### Performance comparison")
 
-        if not per_class.empty:
+    st.altair_chart(
+        all_stage_metrics_chart(summary, available),
+        use_container_width=True
+    )
 
-            st.markdown( f"### {metric} by severity class" )
-
-            st.altair_chart( per_class_stage_chart( per_class, metric ) )
-
+    st.divider()
+    render_saved_charts(model_name)
 
 def render_all_models_comparison():
-
-    st.subheader( "Final results: all models" )
-
-    st.caption( "KNN uses its baseline result. XGBoost uses the RF + XGBoost ensemble; " "its table also shows baseline and fine-tuned scores. Other models use their " "latest available results. " "KNN trains on a stratified sample and evaluates on the full test split. " "Precision, recall and F1 are macro averages." )
 
     summaries = {}
 
     for name in MODELS:
-
         summary = read_model_summary(name)
 
         if not summary.empty:
             summaries[name] = summary
 
     if not summaries:
-
-        st.warning( "No model results found. Train the models first." )
-
+        st.warning("No model results found. Train the models first.")
         return
 
     final_rows = {}
-    per_class = {}
 
     for name, summary in summaries.items():
 
         if "Model" in summary.columns:
 
-            preferred_stages = [ "RF + XGBoost ensemble", "XGBoost fine-tuned", "Fine-tuned", "Final Model", "Baseline", ]
+            preferred_stages = [
+                "RF + XGBoost ensemble",
+                "XGBoost fine-tuned",
+                "Fine-tuned",
+                "Final Model",
+                "Baseline"
+            ]
+
             chosen = pd.DataFrame()
+
             for stage in preferred_stages:
                 chosen = summary[summary["Model"] == stage]
+
                 if not chosen.empty:
                     break
 
@@ -1044,45 +981,59 @@ def render_all_models_comparison():
                 chosen = summary.tail(1)
 
         else:
-
             chosen = summary.tail(1)
 
         final_rows[name] = chosen.iloc[-1]
 
-        class_metrics = read_model_per_class(name)
+    results = pd.DataFrame(final_rows).T
 
-        if not class_metrics.empty:
+    # Only four metrics.
+    metric_cols = ["Accuracy", "Precision", "Recall", "F1"]
 
-            per_class[name] = final_per_class( class_metrics )
+    # Support older result files.
+    if "F1" not in results.columns and "Macro F1" in results.columns:
+        results["F1"] = results["Macro F1"]
 
-    results = pd.DataFrame( final_rows ).T
+    available = [col for col in metric_cols if col in results.columns]
 
-    metric_cols = [ col for col in METRICS + ["F1 weighted", "ROC AUC"] if col in results.columns ]
+    results = results[available].astype(float)
 
-    results = results[metric_cols].astype(float)
+    st.markdown("### Final model results")
 
-    st.dataframe( results.style.format({col: "{:.4f}" for col in metric_cols}).highlight_max( axis=0, subset=metric_cols ), width="stretch" )
+    st.dataframe(
+        results.style.format("{:.4f}").highlight_max(
+            axis=0,
+            subset=available
+        ),
+        width="stretch"
+    )
 
-    if all(col in results.columns for col in METRICS):
+    if available:
+        st.markdown("### Model performance comparison")
 
-        st.altair_chart( final_models_chart(results) )
+        chart_data = results[available].copy()
+        chart_data["Model"] = chart_data.index
 
-    metric = st.radio( "Per-class metric", ["F1", "Precision", "Recall", "Accuracy"], horizontal=True, key="all_model_metric" )
+        long = chart_data.melt(
+            id_vars="Model",
+            var_name="Metric",
+            value_name="Value"
+        )
 
-    if metric != "Accuracy" and per_class:
+        chart = alt.Chart(long).encode(
+            x=alt.X("Metric:N", sort=available, title=None),
+            xOffset="Model:N",
+            y=alt.Y("Value:Q", scale=alt.Scale(domain=[0, 1])),
+            color="Model:N"
+        )
 
-        available = { name: frame for name, frame in per_class.items() if metric in frame.columns }
-
-        if available:
-
-            st.markdown( f"### Final {metric} by severity class" )
-
-            st.altair_chart( final_per_class_chart( available, metric ) )
-
-    elif metric == "Accuracy":
-
-        st.info( "Accuracy is an overall metric. " "Choose F1, precision or recall for class-level results." )
-
+        st.altair_chart(
+            (chart.mark_bar() + chart.mark_text(
+                dy=-8,
+                text="Value:Q"
+            )),
+            use_container_width=True
+        )
 
 # ============================================================
 # 11. EDA PAGE
@@ -1344,13 +1295,6 @@ with tab_major:
         top = group.sort_values( "Major probability", ascending=False ).head(15)[cols]
 
         st.dataframe( top.round({ "latitude": 4, "longitude": 4, "temperature_celsius": 1, "visibility_km": 1, "Major probability": 3, }), width="stretch", hide_index=True )
-
-        st.markdown( "### Common conditions in Major scenarios" )
-
-        cc = common_conditions( scen, group )
-
-        st.dataframe( cc.style.format({"Share in Major scenarios": "{:.1%}", "Share in all scenarios": "{:.1%}", "Lift": "{:.2f}x"}), width="stretch", hide_index=True )
-
 
 # ============================================================
 # TAB 4: FEATURE SIGNAL

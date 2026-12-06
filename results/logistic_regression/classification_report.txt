@@ -1,0 +1,9 @@
+              precision    recall  f1-score   support
+
+ No_Accident       0.92      0.92      0.92   1488220
+       Minor       0.53      0.55      0.54    346085
+       Major       0.73      0.66      0.69    165695
+
+    accuracy                           0.83   2000000
+   macro avg       0.73      0.71      0.72   2000000
+weighted avg       0.84      0.83      0.84   2000000

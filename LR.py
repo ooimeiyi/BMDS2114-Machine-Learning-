@@ -9,12 +9,15 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pandas as pd
+import matplotlib.pyplot as plt
 
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     accuracy_score, precision_score, recall_score, f1_score,
-    confusion_matrix, classification_report, roc_auc_score
+    confusion_matrix, classification_report, roc_auc_score,
+    roc_curve, auc
 )
+from sklearn.preprocessing import label_binarize
 from sklearn.model_selection import StratifiedKFold, cross_val_predict, train_test_split
 
 from preprocessing import load_split, TARGET_NAMES
@@ -319,16 +322,12 @@ def save_results(model, comparison, X_train, y_test, test_pred, test_prob,
     cm.to_csv(OUT / "confusion_matrix.csv")
     cm.to_csv(OUT / "lr_confusion_final.csv")
 
-    report = pd.DataFrame(classification_report(
-        y_test, test_pred, labels=CLASSES, target_names=names,
-        output_dict=True, zero_division=0
-    )).transpose()
-    report.to_csv(OUT / "classification_report.csv")
-
-    per_class = report.loc[names, ["precision", "recall", "f1-score", "support"]].copy()
-    per_class.columns = ["Precision", "Recall", "F1", "Rows"]
-    per_class.insert(0, "Stage", "Final")
-    per_class.to_csv(OUT / "lr_per_class.csv")
+    report = classification_report(
+        y_test, test_pred, labels=CLASSES,
+        target_names=names, zero_division=0
+    )
+    with open(OUT / "classification_report.txt", "w", encoding="utf-8") as f:
+        f.write(report)
 
     features = list(X_train.columns) if hasattr(X_train, "columns") else [
         f"Feature_{i}" for i in range(X_train.shape[1])
@@ -350,6 +349,53 @@ def save_results(model, comparison, X_train, y_test, test_pred, test_prob,
             "tolerance": TOL
         }, f, indent=4)
 
+    # CHARTS
+    # 1. Confusion Matrix
+    plt.figure(figsize=(7, 5))
+    plt.imshow(cm, cmap="Blues")
+    plt.title("Logistic Regression - Confusion Matrix")
+    plt.colorbar()
+    plt.xticks(range(3), names, rotation=20)
+    plt.yticks(range(3), names)
+    plt.xlabel("Predicted")
+    plt.ylabel("Actual")
+
+    for i in range(3):
+        for j in range(3):
+            plt.text(j, i, f"{cm.iloc[i, j]:,}",
+                     ha="center", va="center")
+
+    plt.tight_layout()
+    plt.savefig(OUT / "confusion_matrix.png", dpi=300)
+    plt.close()
+
+    # 2. Multi-class ROC Curve (One-vs-Rest)
+    y_test_bin = label_binarize(y_test, classes=CLASSES)
+
+    plt.figure(figsize=(8, 6))
+
+    for i, name in enumerate(names):
+        fpr, tpr, _ = roc_curve(y_test_bin[:, i], test_prob[:, i])
+        roc_auc = auc(fpr, tpr)
+
+        plt.plot(
+            fpr, tpr,
+            label=f"{name} (AUC = {roc_auc:.3f})"
+        )
+
+    # Random guessing reference line
+    plt.plot([0, 1], [0, 1], "k--", label="Random Guess")
+
+    plt.xlabel("False Positive Rate")
+    plt.ylabel("True Positive Rate")
+    plt.title("Logistic Regression - Multi-class ROC Curve")
+    plt.legend(loc="lower right")
+    plt.grid(alpha=0.3)
+    plt.tight_layout()
+    plt.savefig(OUT / "roc_curve.png", dpi=300)
+    plt.close()
+
+    print("Charts saved: confusion_matrix.png, roc_curve.png")
     print("\nAll results saved to:", OUT)
 
 
