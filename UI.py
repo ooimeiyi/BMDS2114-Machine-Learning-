@@ -38,7 +38,7 @@ MLP_DIR = HERE / "results" / "mlp"
 
 MLP_STAGES = { "Baseline": MLP_DIR / "baseline", "Fine-tuned": MLP_DIR / "tuned", }
 
-MODELS = { "KNN (Baseline)": { "model": HERE / "results" / "knn" / "knn_baseline.joblib", "summary": HERE / "results" / "knn" / "knn_results_summary.csv"},  "Logistic Regression": { "model": HERE / "results" / "logistic_regression" / "logistic_regression_model.joblib", "summary": HERE / "results" / "logistic_regression" / "lr_results_summary.csv", "importance": HERE / "results" / "logistic_regression" / "feature_importance.csv", },  "XGBoost": { "model": HERE / "results" / "xgboost_final" / "xgb_rf_ensemble.joblib", "summary": HERE / "results" / "xgboost_final" / "xgb_results_summary.csv", },  "MLP": { "model": HERE / "results" / "mlp" / "final_model.joblib", "summary": HERE / "results" / "mlp" / "results_summary.csv", }, }
+MODELS = { "KNN (Baseline)": { "model": HERE / "results" / "knn" / "knn_baseline.joblib", "summary": HERE / "results" / "knn" / "knn_results_summary.csv", "importance": HERE / "results" / "knn" / "knn_feature_importance.csv"},  "Logistic Regression": { "model": HERE / "results" / "logistic_regression" / "logistic_regression_model.joblib", "summary": HERE / "results" / "logistic_regression" / "lr_results_summary.csv", "importance": HERE / "results" / "logistic_regression" / "feature_importance.csv", },  "XGBoost": { "model": HERE / "results" / "xgboost_final" / "xgb_rf_ensemble.joblib", "summary": HERE / "results" / "xgboost_final" / "xgb_results_summary.csv", },  "MLP": { "model": HERE / "results" / "mlp" / "final_model.joblib", "summary": HERE / "results" / "mlp" / "results_summary.csv", }, }
 
 METRICS = ["Accuracy", "Precision", "Recall", "F1"]
 
@@ -281,6 +281,15 @@ def grouped_importance(model, pre, selected_model):
     Logistic Regression:
         feature_importance.csv
     """
+
+    if selected_model == "KNN (Baseline)":
+        path = MODELS[selected_model].get("importance")
+        if path and path.exists():
+            df = pd.read_csv(path)
+            if {"Feature", "Importance"}.issubset(df.columns):
+                df["Importance"] = pd.to_numeric(df["Importance"], errors="coerce")
+                return df[["Feature", "Importance"]].dropna()
+        return None
 
     # Logistic Regression uses its saved feature importance file.
     if selected_model == "Logistic Regression":
@@ -1342,6 +1351,15 @@ with tab_signal:
 
             st.caption( "Based on the absolute coefficient importance " "saved by the Logistic Regression training script." )
 
+        elif model_name == "KNN (Baseline)":
+
+            right.markdown( "**KNN permutation feature importance**" )
+
+            st.caption(
+                "Importance is the macro-F1 decrease after shuffling one feature "
+                "group on a stratified sample. Run `python KNN.py` to generate it."
+            )
+
         else:
 
             right.markdown( "**Model feature importance**" )
@@ -1352,7 +1370,7 @@ with tab_signal:
 
         else:
 
-            right.info( "Feature importance is not available. " "Check the model's saved feature importance file." )
+            right.info( "Feature importance is not available for this model." )
 
         st.markdown( "### Riskiest conditions" )
 
