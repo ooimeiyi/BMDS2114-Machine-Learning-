@@ -1056,6 +1056,18 @@ def render_all_models_comparison():
             )),
             use_container_width=True
         )
+            # Identify the best model based on Macro F1-score.
+        if "F1" in results.columns:
+            best_model = results["F1"].idxmax()
+            best_f1 = results.loc[best_model, "F1"]
+
+            st.markdown("### Best Model")
+            st.markdown(
+                f"Based on the Macro F1-score, "
+                f"**{best_model}** is the best-performing model "
+                f"with a score of **{best_f1:.4f}**, showing the strongest "
+                f"overall balance across the three accident severity classes."
+            )
 
 # ============================================================
 # 11. EDA PAGE
