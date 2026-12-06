@@ -9,7 +9,7 @@ Models:
     KNN / Logistic Regression / XGBoost with RF ensemble / MLP
 
 Pages:
-    Prediction / Model Comparison / Major Scenarios / Feature Signal / XGBoost Analysis
+    Prediction / Model Comparison / Major Scenarios / Feature Signal
 """
 
 import calendar
@@ -35,7 +35,6 @@ HERE = Path(__file__).resolve().parent
 PRE_PATH = HERE / "data" / "processed" / "preprocessor.joblib"
 
 MLP_DIR = HERE / "results" / "mlp"
-XGB_ANALYSIS_DIR = HERE / "results" / "xgboost_final"
 
 MLP_STAGES = { "Baseline": MLP_DIR / "baseline", "Fine-tuned": MLP_DIR / "tuned", }
 
@@ -837,7 +836,7 @@ def all_stage_metrics_chart(summary, metrics):
     return (bars + labels).properties(width=650, height=360)
 
 def render_saved_charts(name):
-    """Display all saved PNG charts for the selected model."""
+    """Display the confusion matrix and ROC curve for supported models."""
 
     folder = MODELS[name]["model"].parent
 
@@ -845,7 +844,13 @@ def render_saved_charts(name):
         st.info("No chart folder found.")
         return
 
-    charts = sorted(folder.rglob("*.png"))
+    chart_names = {
+        "Logistic Regression": ["confusion_matrix.png", "roc_curve.png"],
+        "XGBoost": ["xgb_confusion_rf_xgb_ensemble.png", "roc_curve.png"],
+        "KNN (Baseline)": ["confusion_matrix.png", "roc_curve.png"],
+    }
+    charts = [folder / chart for chart in chart_names.get(name, [])]
+    charts = [chart for chart in charts if chart.exists()]
 
     if not charts:
         st.info("No saved charts available for this model yet.")
@@ -858,9 +863,16 @@ def render_saved_charts(name):
 
         for col, chart_path in zip(cols, charts[i:i + 2]):
             with col:
+                captions = {
+                    "confusion_matrix.png": "Confusion Matrix",
+                    "xgb_confusion_rf_xgb_ensemble.png": "Confusion Matrix",
+                    "roc_curve.png": "ROC Curve",
+                }
                 st.image(
                     str(chart_path),
-                    caption=chart_path.stem.replace("_", " ").title(),
+                    caption=captions.get(
+                        chart_path.name, chart_path.stem.replace("_", " ").title()
+                    ),
                     use_container_width=True
                 )
 
@@ -938,8 +950,9 @@ def render_model_comparison():
         use_container_width=True
     )
 
-    st.divider()
-    render_saved_charts(model_name)
+    if model_name in {"Logistic Regression", "XGBoost", "KNN (Baseline)"}:
+        st.divider()
+        render_saved_charts(model_name)
 
 def render_all_models_comparison():
 
@@ -1136,11 +1149,8 @@ if comparison_only:
 
 
 tab_labels = [ "Prediction", "Model Comparison", "Major Scenarios", "Feature Signal", ]
-if model_name == "XGBoost":
-    tab_labels.append("XGBoost Analysis")
-
 tabs = st.tabs(tab_labels)
-tab_predict, tab_compare, tab_major, tab_signal = tabs[:4]
+tab_predict, tab_compare, tab_major, tab_signal = tabs
 
 
 # ============================================================
@@ -1380,25 +1390,3 @@ with tab_signal:
         st.altair_chart( hbar( summary, "Feature", "Swing", "#d64545", ".1%", width=560 ) )
 
         st.dataframe( summary.style.format({"Major prob. at riskiest": "{:.1%}", "Major prob. at safest": "{:.1%}", "Swing": "{:.1%}"}), width="stretch", hide_index=True )
-
-
-# ============================================================
-# TAB 5: XGBOOST ANALYSIS
-# ============================================================
-
-if model_name == "XGBoost":
-    with tabs[4]:
-        st.subheader("XGBoost Model Analysis")
-        st.caption( "These charts summarize fine-tuned XGBoost performance and feature signals. " "The error-feature chart shows associations, not causes." )
-
-        xgb_charts = [ ("xgb_feature_importance.png", "Feature importance and SHAP"), ( "xgb_confusion_rf_xgb_ensemble.png", "Confusion matrix: counts and class-normalized rates", ), ( "xgb_error_feature_profile.png", "Feature mean differences for incorrect and correct predictions", ), ]
-        missing_charts = []
-        for filename, caption in xgb_charts:
-            chart_path = XGB_ANALYSIS_DIR / filename
-            if chart_path.exists():
-                st.image(str(chart_path), caption=caption, use_container_width=True)
-            else:
-                missing_charts.append(filename)
-
-        if missing_charts:
-            st.info( "Some charts are not available yet. Run `python XGB.py` to generate them: " + ", ".join(missing_charts) )

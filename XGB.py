@@ -12,7 +12,9 @@ import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import (accuracy_score, classification_report,
                              ConfusionMatrixDisplay, confusion_matrix, f1_score,
-                             precision_score, recall_score, roc_auc_score)
+                             precision_score, recall_score, roc_auc_score,
+                             roc_curve, auc)
+from sklearn.preprocessing import label_binarize
 from sklearn.utils.class_weight import compute_sample_weight
 from sklearn.model_selection import (RandomizedSearchCV, StratifiedKFold,
                                      cross_val_score, train_test_split)
@@ -226,22 +228,36 @@ def save_importance_plots(gain, shap):
     plt.close(figure)
 
 
-# Draw raw-count and row-normalized confusion matrices for the chosen final predictions.
+# Draw the confusion matrix for the chosen final predictions.
 def save_confusion_plots(y_test, predictions):
-    figure, axes = plt.subplots(1, 2, figsize=(12, 5))
+    """Save the final ensemble confusion matrix as a single chart."""
+    figure, axis = plt.subplots(figsize=(7, 6))
     ConfusionMatrixDisplay.from_predictions(
         y_test, predictions, labels=LABELS, display_labels=NAMES,
-        values_format=",d", cmap="Blues", ax=axes[0], colorbar=False,
+        values_format=",d", cmap="Blues", ax=axis, colorbar=True,
     )
-    axes[0].set_title("Confusion matrix (counts)")
-    ConfusionMatrixDisplay.from_predictions(
-        y_test, predictions, labels=LABELS, display_labels=NAMES,
-        normalize="true", values_format=".2f", cmap="Blues", ax=axes[1],
-        colorbar=False,
-    )
-    axes[1].set_title("Confusion matrix (rate per actual class)")
+    axis.set_title("XGBoost - Confusion Matrix")
     figure.tight_layout()
-    figure.savefig(RESULT_DIR / "xgb_confusion_rf_xgb_ensemble.png", dpi=160)
+    figure.savefig(RESULT_DIR / "xgb_confusion_rf_xgb_ensemble.png", dpi=200)
+    plt.close(figure)
+
+def save_roc_plot(y_test, probabilities):
+    """Save one-vs-rest ROC curves for the final RF + XGBoost ensemble."""
+    y_binary = label_binarize(y_test, classes=LABELS)
+    figure, axis = plt.subplots(figsize=(8, 6))
+    for i, name in enumerate(NAMES):
+        fpr, tpr, _ = roc_curve(y_binary[:, i], probabilities[:, i])
+        axis.plot(fpr, tpr, label=f"{name} (AUC = {auc(fpr, tpr):.3f})")
+    axis.plot([0, 1], [0, 1], "k--", label="Random Guess")
+    axis.set(
+        xlim=(0, 1), ylim=(0, 1.02),
+        xlabel="False Positive Rate", ylabel="True Positive Rate",
+        title="XGBoost - Multi-class ROC Curve",
+    )
+    axis.grid(alpha=0.3)
+    axis.legend(loc="lower right")
+    figure.tight_layout()
+    figure.savefig(RESULT_DIR / "roc_curve.png", dpi=200)
     plt.close(figure)
 
 
@@ -484,6 +500,7 @@ def main():
         X_test, y_test, predictions["RF + XGBoost ensemble"]
     )
     save_confusion_plots(y_test, predictions["RF + XGBoost ensemble"])
+    save_roc_plot(y_test, ensemble_probs)
 
     # Save model scores, class metrics, search settings, and confusion matrices.
     summary.to_csv(RESULT_DIR / "xgb_results_summary.csv", index=False)
