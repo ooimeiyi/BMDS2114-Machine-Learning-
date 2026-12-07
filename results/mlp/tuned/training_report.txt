@@ -18,7 +18,7 @@ Major recall          0.6478
 CV F1                 0.7064
 Train F1              0.7029
 Train-test F1 gap    -0.0008
-Fit seconds          19.2910
+Fit seconds          21.1253
 
 Misclassifications (actual -> predicted)
 Minor -> No_Accident: 158,319

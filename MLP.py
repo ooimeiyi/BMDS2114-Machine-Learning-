@@ -341,6 +341,6 @@ if __name__ == "__main__":
         help="Choose which version to run (default: both).",
     )
     args = parser.parse_args()
-    # Limit BLAS threads to reduce oversubscription during repeated CV fits.
+    # Limit BLAS threads to reduce oversubscription during repeated CV fits
     with threadpool_limits(limits=2, user_api="blas"):
-        main(args.stage)
+        main(args.stage) 
