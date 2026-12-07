@@ -23,11 +23,15 @@ from sklearn.kernel_approximation import Nystroem
 from sklearn.linear_model import SGDClassifier
 from sklearn.metrics import (accuracy_score, classification_report,
                              confusion_matrix, f1_score, precision_score,
-                             recall_score, roc_auc_score)
+                             recall_score, roc_auc_score, roc_curve, auc)
 from sklearn.model_selection import (RandomizedSearchCV, StratifiedKFold,
                                      cross_val_score, train_test_split)
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import label_binarize
+
+import matplotlib
+matplotlib.use("Agg")          # headless: no display needed on the server
+import matplotlib.pyplot as plt
 
 from preprocessing import TARGET_NAMES, load_split
 
@@ -148,6 +152,45 @@ def evaluate_version(name, model, cv_score, fit_seconds, X_fit, y_fit,
     return row, pred, per_class
 
 
+def plot_confusion(cm, title, path):
+    """Save a labelled confusion-matrix heatmap."""
+    fig, ax = plt.subplots(figsize=(5, 4))
+    im = ax.imshow(cm, cmap="Blues")
+    ax.set_xticks(range(len(NAMES)))
+    ax.set_yticks(range(len(NAMES)))
+    ax.set_xticklabels(NAMES, rotation=30, ha="right")
+    ax.set_yticklabels(NAMES)
+    ax.set_xlabel("Predicted")
+    ax.set_ylabel("Actual")
+    ax.set_title(title)
+    for i in range(cm.shape[0]):
+        for j in range(cm.shape[1]):
+            ax.text(j, i, f"{cm[i, j]:,}", ha="center", va="center",
+                    color="white" if cm[i, j] > cm.max() / 2 else "black",
+                    fontsize=9)
+    fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def plot_roc(scores, y, title, path):
+    """One-vs-rest ROC from SVM decision scores (not calibrated probabilities)."""
+    y_bin = label_binarize(y, classes=LABELS)
+    fig, ax = plt.subplots(figsize=(5, 4))
+    for i, name in enumerate(NAMES):
+        fpr, tpr, _ = roc_curve(y_bin[:, i], scores[:, i])
+        ax.plot(fpr, tpr, label=f"{name} (AUC {auc(fpr, tpr):.3f})")
+    ax.plot([0, 1], [0, 1], "k--", linewidth=1)
+    ax.set_xlabel("False positive rate")
+    ax.set_ylabel("True positive rate")
+    ax.set_title(title)
+    ax.legend(loc="lower right", fontsize=8)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
 def main():
     warnings.filterwarnings("ignore", category=UserWarning)
     RESULT_DIR.mkdir(parents=True, exist_ok=True)
@@ -211,6 +254,7 @@ def main():
     check_idx = stratified_rows(y_fit, TUNE_ROWS)
     X_check, y_check = X_fit[check_idx], y_fit[check_idx]
     rows, preds, tables = [], {}, {}
+    model_lookup = {"Baseline": baseline, "Fine tuned": tuned}
     for name, model, cv_score, seconds in [
             ("Baseline", baseline, baseline_cv, baseline_fit_seconds),
             ("Fine tuned", tuned, tuned_cv, tuned_fit_seconds)]:
@@ -218,6 +262,24 @@ def main():
                                             y_fit, X_eval, y_eval, X_check, y_check)
         rows.append(row)
         preds[name], tables[name] = pred, table
+
+    # 5) Save visualisations (confusion matrix + ROC) per stage.
+    #    Filenames are stable so the UI / report can pick them up.
+    for name, pred in preds.items():
+        slug = name.lower().replace(" ", "_")          # "baseline" / "fine_tuned"
+        plot_confusion(
+            confusion_matrix(y_eval, pred, labels=LABELS),
+            f"{name} - confusion matrix",
+            RESULT_DIR / f"{slug}_confusion_matrix.png",
+        )
+        plot_roc(
+            decision_in_batches(model_lookup[name], X_eval),
+            y_eval,
+            f"{name} - ROC (one-vs-rest)",
+            RESULT_DIR / f"{slug}_roc_curve.png",
+        )
+        print(f"[{name}] saved confusion matrix and ROC to {RESULT_DIR}", flush=True)
+
     summary = pd.DataFrame(rows).round(4)
     summary.to_csv(RESULT_DIR / "svm_results_summary.csv", index=False)
     pd.concat(tables, names=["Stage", "Class"]).to_csv(RESULT_DIR / "svm_per_class.csv")
