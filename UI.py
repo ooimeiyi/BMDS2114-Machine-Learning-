@@ -799,23 +799,6 @@ def major_rate_table(df, min_rows=200):
     return pd.DataFrame(rows)
 
 
-def correlation_heatmap(df):
-
-    cols = ( list(SAMPLE_RANGES) + list(CATEGORICAL_NUM) + ["Major"] )
-
-    corr = df[cols].apply( pd.to_numeric, errors="coerce" ).corr()
-
-    long = ( corr.reset_index(names="A") .melt( id_vars="A", var_name="B", value_name="Correlation" ) )
-
-    base = alt.Chart(long).encode( x=alt.X( "B:N", sort=cols, title=None, axis=alt.Axis(labelAngle=-30) ), y=alt.Y( "A:N", sort=cols, title=None ) )
-
-    rect = base.mark_rect().encode( color=alt.Color( "Correlation:Q", legend=None, scale=alt.Scale( domain=[-1, 0, 1], range=["#3b6ea5", "#f4f4f4", "#d64545"] ) ) )
-
-    labels = base.mark_text( fontSize=11 ).encode( text=alt.Text( "Correlation:Q", format=".2f" ) )
-
-    return (rect + labels).properties( width=460, height=380 )
-
-
 # ============================================================
 # 9. MODEL COMPARISON
 # ============================================================
@@ -1237,10 +1220,6 @@ def render_eda():
     if not rates.empty:
 
         st.altair_chart( hbar( rates, "Condition", "Major rate", "#d64545", ".1%", width=560 ) )
-
-    st.markdown("### Correlation")
-
-    st.altair_chart( correlation_heatmap(eda) )
 
     with st.expander("Numeric summary statistics"):
 
