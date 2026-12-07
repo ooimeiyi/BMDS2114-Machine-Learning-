@@ -937,25 +937,21 @@ def render_saved_charts(name):
         "MLP": ["confusion.png", "roc_curve.png"]
     }
     
-        roc_path = folder / "roc_curve.png"
-        if name == "MLP":
-        roc_path = folder / "roc_curve.png"
-
-        if not roc_path.is_file() and st.button(
+    roc_path = folder / "roc_curve.png"
+    if name == "MLP" and not roc_path.is_file() and st.button(
             "Generate MLP ROC curve", key="generate_mlp_roc"
         ):
-            required_files = [
-                MODELS["MLP"]["model"],
+            required = [
+                MODELS[name]["model"],
                 PRE_PATH.parent / "X_test.parquet",
                 PRE_PATH.parent / "y_test.parquet",
             ]
-            missing = [path.name for path in required_files if not path.is_file()]
-
+            missing = [path.name for path in required if not path.is_file()]
             if missing:
                 st.warning("Missing files: " + ", ".join(missing))
             else:
                 with st.spinner("Scoring the held-out test set..."):
-                    save_mlp_roc(MODELS["MLP"]["model"], roc_path)
+                    save_mlp_roc(MODELS[name]["model"], roc_path)
                     
     charts = [folder / chart for chart in chart_names.get(name, [])]
     charts = [chart for chart in charts if chart.exists()]
