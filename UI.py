@@ -882,7 +882,45 @@ def all_stage_metrics_chart(summary, metrics):
     )
 
     return (bars + labels).properties(width=650, height=360)
+    
+def save_mlp_roc(model_path, output_path):
+    from matplotlib.figure import Figure
+    from sklearn.metrics import auc, roc_curve
 
+    test_dir = PRE_PATH.parent
+    y_test = pd.read_parquet(
+        test_dir / "y_test.parquet", columns=[TARGET]
+    )[TARGET]
+
+    fitted_mlp = joblib.load(model_path)
+    feature_names = getattr(fitted_mlp, "feature_names_in_", None)
+    X_test = pd.read_parquet(
+        test_dir / "X_test.parquet",
+        columns=list(feature_names) if feature_names is not None else None,
+    )
+    probabilities = fitted_mlp.predict_proba(X_test)
+
+    fig = Figure(figsize=(7, 5), layout="tight")
+    ax = fig.subplots()
+
+    for column, class_id in enumerate(fitted_mlp.classes_):
+        fpr, tpr, _ = roc_curve(
+            y_test == class_id,
+            probabilities[:, column],
+        )
+        class_name = TARGET_NAMES[int(class_id)]
+        ax.plot(fpr, tpr, label=f"{class_name} (AUC={auc(fpr, tpr):.3f})")
+
+    ax.plot([0, 1], [0, 1], "k--", label="Random guess")
+    ax.set(
+        title="MLP (Fine-tuned) - ROC Curve",
+        xlabel="False Positive Rate",
+        ylabel="True Positive Rate",
+    )
+    ax.grid(alpha=0.2)
+    ax.legend(loc="lower right")
+    fig.savefig(output_path, dpi=150)
+    
 def render_saved_charts(name):
     """Display the confusion matrix and ROC curve for supported models."""
 
@@ -896,7 +934,29 @@ def render_saved_charts(name):
         "Logistic Regression": ["confusion_matrix.png", "roc_curve.png"],
         "XGBoost": ["xgb_confusion_rf_xgb_ensemble.png", "roc_curve.png"],
         "KNN (Baseline)": ["confusion_matrix.png", "roc_curve.png"],
+        "MLP": ["confusion.png", "roc_curve.png"]
     }
+    
+        roc_path = folder / "roc_curve.png"
+        if name == "MLP":
+        roc_path = folder / "roc_curve.png"
+
+        if not roc_path.is_file() and st.button(
+            "Generate MLP ROC curve", key="generate_mlp_roc"
+        ):
+            required_files = [
+                MODELS["MLP"]["model"],
+                PRE_PATH.parent / "X_test.parquet",
+                PRE_PATH.parent / "y_test.parquet",
+            ]
+            missing = [path.name for path in required_files if not path.is_file()]
+
+            if missing:
+                st.warning("Missing files: " + ", ".join(missing))
+            else:
+                with st.spinner("Scoring the held-out test set..."):
+                    save_mlp_roc(MODELS["MLP"]["model"], roc_path)
+                    
     charts = [folder / chart for chart in chart_names.get(name, [])]
     charts = [chart for chart in charts if chart.exists()]
 
@@ -1052,7 +1112,7 @@ def render_model_comparison():
         use_container_width=True
     )
 
-    if model_name in {"Logistic Regression", "XGBoost", "KNN (Baseline)"}:
+    if model_name in {"Logistic Regression", "XGBoost", "KNN (Baseline)", "MLP"}:
         st.divider()
         render_saved_charts(model_name)
 
