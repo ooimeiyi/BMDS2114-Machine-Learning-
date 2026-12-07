@@ -897,6 +897,7 @@ def render_saved_charts(name):
         "Logistic Regression": ["confusion_matrix.png", "roc_curve.png"],
         "XGBoost": ["xgb_confusion_rf_xgb_ensemble.png", "roc_curve.png"],
         "KNN (Baseline)": ["confusion_matrix.png", "roc_curve.png"],
+        "SVM": ["fine_tuned_confusion_matrix.png", "fine_tuned_roc_curve.png"],
     }
     charts = [folder / chart for chart in chart_names.get(name, [])]
     charts = [chart for chart in charts if chart.exists()]
@@ -1053,15 +1054,9 @@ def render_model_comparison():
         use_container_width=True
     )
 
-    if model_name in {"Logistic Regression", "XGBoost", "KNN (Baseline)"}:
+    if model_name in {"Logistic Regression", "XGBoost", "KNN (Baseline)", "SVM"}:
         st.divider()
         render_saved_charts(model_name)
-
-    if model_name == "SVM":
-        st.divider()
-        render_svm_details()
-
-def render_all_models_comparison():
 
     summaries = {}
 
@@ -1517,7 +1512,7 @@ with tab_major:
                 width="stretch",
                 hide_index=True,
             )
-            
+
 # ============================================================
 # TAB 4: FEATURE SIGNAL
 # ============================================================
