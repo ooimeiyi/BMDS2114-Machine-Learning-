@@ -8,7 +8,7 @@ Models:
     KNN / Logistic Regression / XGBoost with RF ensemble / MLP / SVM
 
 Pages:
-    Prediction / Model Comparison / Major Scenarios / Feature Signal
+    Prediction / Model Comparison / Major Scenarios / Feature Signal / Dataset Overview
 """
 
 import calendar
@@ -23,7 +23,7 @@ import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
 from sklearn.pipeline import Pipeline
-from preprocessing import ( CSV_PATH, FEATURES, NOMINAL, ORDINAL, TARGET, TARGET_MAP, TARGET_NAMES )
+from preprocessing import ( CSV_PATH, FEATURES, NOMINAL, NUMERIC, ORDINAL, TARGET, TARGET_MAP, TARGET_NAMES )
 
 
 # ============================================================
@@ -1151,6 +1151,54 @@ def render_all_models_comparison():
 # 11. EDA PAGE
 # ============================================================
 
+def feature_inventory():
+
+    rows = []
+    for feature in FEATURES:
+        if feature == "month":
+            feature_type = "Cyclic numeric"
+            details = "Months 1–12; encoded as sine and cosine"
+        elif feature == "speed_limit_zone":
+            feature_type = "Discrete numeric"
+            details = ", ".join(map(str, SPEED_LIMITS))
+        elif feature in NUMERIC:
+            feature_type = "Continuous numeric"
+            details = "Missing values imputed; standardized"
+        elif feature in ORDINAL:
+            feature_type = "Ordinal category"
+            details = " < ".join(ORDINAL[feature])
+        else:
+            feature_type = "Categorical"
+            details = ", ".join(NOMINAL[feature])
+
+        rows.append({"Feature": pretty(feature), "Type": feature_type, "Values / handling": details})
+
+    return pd.DataFrame(rows)
+
+
+def render_dataset_overview():
+
+    st.subheader("Dataset Overview")
+    st.write(
+        "The model uses road, weather, time, and location information to predict accident severity. "
+        f"The target is `{TARGET}`."
+    )
+
+    overview = st.columns(3)
+    overview[0].metric("Input features", len(FEATURES))
+    overview[1].metric("Severity classes", len(TARGET_NAMES))
+    overview[2].metric("Raw dataset", CSV_PATH.name if CSV_PATH.exists() else "Not found")
+
+    st.markdown("### All model input features")
+    st.dataframe(feature_inventory(), width="stretch", hide_index=True)
+
+    st.markdown("### Prediction target")
+    target_rows = [
+        {"Class": name.replace("_", " ").title(), "Encoded label": code}
+        for name, code in TARGET_MAP.items()
+    ]
+    st.dataframe(pd.DataFrame(target_rows), width="stretch", hide_index=True)
+
 def render_eda():
 
     st.subheader( "Exploratory Data Analysis" )
@@ -1232,7 +1280,7 @@ def render_eda():
 
 if comparison_only:
 
-    compare_tab, eda_tab = st.tabs([ "Compare Results", "Show EDA" ])
+    compare_tab, eda_tab, overview_tab = st.tabs([ "Compare Results", "Show EDA", "Dataset Overview" ])
 
     with compare_tab:
         render_all_models_comparison()
@@ -1240,10 +1288,13 @@ if comparison_only:
     with eda_tab:
         render_eda()
 
+    with overview_tab:
+        render_dataset_overview()
+
     st.stop()
 
 
-tab_labels = [ "Prediction", "Model Comparison", "Major Scenarios", "Feature Signal", ]
+tab_labels = [ "Prediction", "Model Comparison", "Major Scenarios", "Feature Signal" ]
 tabs = st.tabs(tab_labels)
 tab_predict, tab_compare, tab_major, tab_signal = tabs
 
