@@ -10,6 +10,7 @@ stratified subsample of the training split. Inputs come from preprocessing.py.
 """
 from __future__ import annotations
 
+import json
 import time
 import warnings
 from pathlib import Path
@@ -153,6 +154,7 @@ def main():
     started = time.time()
     X_train, X_test, y_train, y_test = load_split()
     y_train, y_test = y_train.to_numpy(dtype=int), y_test.to_numpy(dtype=int)
+    feature_names = [str(c) for c in X_train.columns]   # saved so the UI can order columns
     X_train = X_train.to_numpy(dtype=np.float32)   # rebinding frees the DataFrame
     X_test = X_test.to_numpy(dtype=np.float32)
 
@@ -224,6 +226,7 @@ def main():
                for name, pred in preds.items()}).to_csv(RESULT_DIR / "svm_confusion.csv")
     joblib.dump(baseline, RESULT_DIR / "svm_baseline.joblib", compress=3)
     joblib.dump(tuned, RESULT_DIR / "svm_fine_tuned.joblib", compress=3)
+    (RESULT_DIR / "svm_feature_names.json").write_text(json.dumps(feature_names), encoding="utf-8")
 
     text = ("Approximate RBF-kernel SVM (Nystroem + linear SVM trained with SGD)\n\n"
             f"Training rows: {n_fit:,} of {len(y_train):,} (all rows streamed in batches of "

@@ -1,4 +1,3 @@
-
 """
 BDRoadRisk - Accident Severity Prediction
 
@@ -6,7 +5,7 @@ Run:
     streamlit run UI.py
 
 Models:
-    KNN / Logistic Regression / XGBoost with RF ensemble / MLP
+    KNN / Logistic Regression / XGBoost with RF ensemble / MLP / SVM
 
 Pages:
     Prediction / Model Comparison / Major Scenarios / Feature Signal
@@ -23,7 +22,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
-
+from sklearn.pipeline import Pipeline
 from preprocessing import ( CSV_PATH, FEATURES, NOMINAL, ORDINAL, TARGET, TARGET_MAP, TARGET_NAMES )
 
 
@@ -38,7 +37,12 @@ MLP_DIR = HERE / "results" / "mlp"
 
 MLP_STAGES = { "Baseline": MLP_DIR / "baseline", "Fine-tuned": MLP_DIR / "tuned", }
 
-MODELS = { "KNN (Baseline)": { "model": HERE / "results" / "knn" / "knn_baseline.joblib", "summary": HERE / "results" / "knn" / "knn_results_summary.csv", "importance": HERE / "results" / "knn" / "knn_feature_importance.csv"},  "Logistic Regression": { "model": HERE / "results" / "logistic_regression" / "logistic_regression_model.joblib", "summary": HERE / "results" / "logistic_regression" / "lr_results_summary.csv", "importance": HERE / "results" / "logistic_regression" / "feature_importance.csv", },  "XGBoost": { "model": HERE / "results" / "xgboost_final" / "xgb_rf_ensemble.joblib", "summary": HERE / "results" / "xgboost_final" / "xgb_results_summary.csv", },  "MLP": {"model": MLP_STAGES["Fine-tuned"] / "final_model.joblib","summary": MLP_STAGES["Fine-tuned"] / "results_summary.csv","per_class": MLP_STAGES["Fine-tuned"] / "per_class.csv",} }
+MODELS = { "KNN (Baseline)": { "model": HERE / "results" / "knn" / "knn_baseline.joblib", "summary": HERE / "results" / "knn" / "knn_results_summary.csv", "importance": HERE / "results" / "knn" / "knn_feature_importance.csv"},  "Logistic Regression": { "model": HERE / "results" / "logistic_regression" / "logistic_regression_model.joblib", "summary": HERE / "results" / "logistic_regression" / "lr_results_summary.csv", "importance": HERE / "results" / "logistic_regression" / "feature_importance.csv", },  "XGBoost": { "model": HERE / "results" / "xgboost_final" / "xgb_rf_ensemble.joblib", "summary": HERE / "results" / "xgboost_final" / "xgb_results_summary.csv", },  "MLP": { "model": HERE / "results" / "mlp" / "tuned" / "final_model.joblib", "summary": HERE / "results" / "mlp" / "results_summary.csv", },
+    "SVM": {
+        "model": HERE / "results" / "svm" / "svm_fine_tuned.joblib",
+        "summary": HERE / "results" / "svm" / "svm_results_summary.csv",
+    },
+}
 
 METRICS = ["Accuracy", "Precision", "Recall", "F1"]
 
@@ -108,12 +112,41 @@ class SoftVotingModel:
         return self.classes_[probabilities.argmax(axis=1)]
 
 
+class SVMModel:
+    """UI adapter for the pipeline written by SVM.py (Nystroem + linear SVM).
+
+    The SVM produces decision scores, not probabilities, so probabilities are a
+    softmax of the scores. They rank the classes correctly but are not calibrated.
+    """
+
+    def __init__(self, pipeline, feature_names=None):
+        self.pipeline = pipeline
+        self.classes_ = np.asarray(pipeline.classes_)
+        if feature_names:
+            self.feature_names_in_ = np.asarray(feature_names)
+
+    def _scores(self, X):
+        return self.pipeline.decision_function(np.asarray(X, dtype=np.float32))
+
+    def predict_proba(self, X):
+        scores = self._scores(X)
+        exp = np.exp(scores - scores.max(axis=1, keepdims=True))
+        return exp / exp.sum(axis=1, keepdims=True)
+
+    def predict(self, X):
+        return self.classes_[self._scores(X).argmax(axis=1)]
+
+
 @st.cache_resource
 def load_model(path):
     if Path(path).exists():
         loaded = joblib.load(path)
         if isinstance(loaded, dict) and "random_forest_model" in loaded:
             return SoftVotingModel(loaded)
+        if isinstance(loaded, Pipeline) and "nystroem" in loaded.named_steps:
+            names_file = Path(path).parent / "svm_feature_names.json"
+            names = json.loads(names_file.read_text()) if names_file.exists() else None
+            return SVMModel(loaded, names)
         return loaded
     return None
 
@@ -131,6 +164,9 @@ st.sidebar.header("Model")
 model_name = st.sidebar.radio( "Choose a model", list(MODELS.keys()) )
 
 st.sidebar.caption( "Select a model for prediction or comparison." )
+
+if model_name == "SVM":
+    st.sidebar.caption( "Approximate RBF-SVM. Probabilities are a softmax of SVM scores, not calibrated." )
 
 if comparison_only:
 
@@ -885,6 +921,60 @@ def render_saved_charts(name):
                     use_container_width=True
                 )
 
+
+def render_svm_details():
+    """Show the SVM confusion matrices and per-class results saved by SVM.py."""
+
+    folder = MODELS["SVM"]["model"].parent
+
+    st.caption(
+        "Approximate RBF-SVM (Nystroem + linear SVM). Probabilities shown in this app "
+        "are a softmax of the SVM scores, so treat them as scores, not calibrated probabilities."
+    )
+
+    conf_path = folder / "svm_confusion.csv"
+
+    if conf_path.exists():
+        st.markdown("### Confusion matrices")
+
+        conf = pd.read_csv(conf_path, index_col=[0, 1])
+
+        for col, stage in zip(st.columns(2), conf.index.get_level_values(0).unique()):
+            sub = conf.loc[stage]
+
+            long = sub.reset_index(names="Actual").melt(
+                id_vars="Actual", var_name="Predicted", value_name="Rows"
+            )
+            long["Share"] = long["Rows"] / long.groupby("Actual")["Rows"].transform("sum")
+
+            base = alt.Chart(long).encode(
+                x=alt.X("Predicted:N", sort=list(sub.columns), axis=alt.Axis(labelAngle=0)),
+                y=alt.Y("Actual:N", sort=list(sub.index))
+            )
+
+            rect = base.mark_rect().encode(
+                color=alt.Color(
+                    "Share:Q", legend=None,
+                    scale=alt.Scale(scheme="blues", domain=[0, 1])
+                )
+            )
+
+            text = base.mark_text().encode(text=alt.Text("Rows:Q", format=",d"))
+
+            col.markdown(f"**{stage}**")
+            col.altair_chart((rect + text).properties(width=300, height=250))
+
+    per_class_path = folder / "svm_per_class.csv"
+
+    if per_class_path.exists():
+        st.markdown("### Per-class results")
+        st.dataframe(
+            pd.read_csv(per_class_path).round(4),
+            width="stretch",
+            hide_index=True
+        )
+
+
 def final_models_chart(table):
     metrics = [col for col in METRICS if col in table.columns]
 
@@ -963,6 +1053,10 @@ def render_model_comparison():
         st.divider()
         render_saved_charts(model_name)
 
+    if model_name == "SVM":
+        st.divider()
+        render_svm_details()
+
 def render_all_models_comparison():
 
     summaries = {}
@@ -987,6 +1081,7 @@ def render_all_models_comparison():
                 "RF + XGBoost ensemble",
                 "XGBoost fine-tuned",
                 "Fine-tuned",
+                "Fine tuned",
                 "Final Model",
                 "Baseline"
             ]
@@ -1206,7 +1301,7 @@ with tab_predict:
 
     elif model is None:
 
-        train_commands = { "KNN (Baseline)": "python KNN.py", "Logistic Regression": "python LR.py", "XGBoost": "python XGB.py", "MLP": "python MLP.py", }
+        train_commands = { "KNN (Baseline)": "python KNN.py", "Logistic Regression": "python LR.py", "XGBoost": "python XGB.py", "MLP": "python MLP.py", "SVM": "python SVM.py", }
 
         st.warning( f"{model_name} model not found: {model_file}. " f"Run {train_commands[model_name]} after preprocessing.py." )
 
@@ -1396,7 +1491,6 @@ with tab_signal:
 
         st.caption( "Change one feature at a time to observe " "how the Major probability changes." )
 
-        # Use the current input from the Prediction tab.
         current_row = row
 
         proba, classes = predict_major( model, pre, pd.DataFrame([current_row]) )
