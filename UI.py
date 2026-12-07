@@ -8,7 +8,7 @@ Models:
     KNN / Logistic Regression / XGBoost with RF ensemble / MLP / SVM
 
 Pages:
-    Prediction / Model Comparison / Major Scenarios / Feature Signal
+    Prediction / Model Comparison / Major Scenarios / Feature Signal / Dataset Overview
 """
 
 import calendar
@@ -23,7 +23,7 @@ import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
 from sklearn.pipeline import Pipeline
-from preprocessing import ( CSV_PATH, FEATURES, NOMINAL, ORDINAL, TARGET, TARGET_MAP, TARGET_NAMES )
+from preprocessing import ( CSV_PATH, FEATURES, NOMINAL, NUMERIC, ORDINAL, TARGET, TARGET_MAP, TARGET_NAMES )
 
 
 # ============================================================
@@ -249,11 +249,7 @@ def score_random_scenarios(model_name, mtime, seed, n):
 
     proba, classes = predict_major( selected_model, selected_pre, raw )
 
-    # Keep every class probability so each tab can key off the right signal.
-    for code in classes:
-        raw[f"P({TARGET_NAMES[code]})"] = proba[:, classes.index(code)]
-
-    raw["Major probability"] = proba[:, classes.index(MAJOR)]
+    raw["Major probability"] = proba[ :, classes.index(MAJOR) ]
 
     predictions = class_predictions( proba, classes, model_name )
 
@@ -803,23 +799,6 @@ def major_rate_table(df, min_rows=200):
     return pd.DataFrame(rows)
 
 
-def correlation_heatmap(df):
-
-    cols = ( list(SAMPLE_RANGES) + list(CATEGORICAL_NUM) + ["Major"] )
-
-    corr = df[cols].apply( pd.to_numeric, errors="coerce" ).corr()
-
-    long = ( corr.reset_index(names="A") .melt( id_vars="A", var_name="B", value_name="Correlation" ) )
-
-    base = alt.Chart(long).encode( x=alt.X( "B:N", sort=cols, title=None, axis=alt.Axis(labelAngle=-30) ), y=alt.Y( "A:N", sort=cols, title=None ) )
-
-    rect = base.mark_rect().encode( color=alt.Color( "Correlation:Q", legend=None, scale=alt.Scale( domain=[-1, 0, 1], range=["#3b6ea5", "#f4f4f4", "#d64545"] ) ) )
-
-    labels = base.mark_text( fontSize=11 ).encode( text=alt.Text( "Correlation:Q", format=".2f" ) )
-
-    return (rect + labels).properties( width=460, height=380 )
-
-
 # ============================================================
 # 9. MODEL COMPARISON
 # ============================================================
@@ -897,7 +876,6 @@ def render_saved_charts(name):
         "Logistic Regression": ["confusion_matrix.png", "roc_curve.png"],
         "XGBoost": ["xgb_confusion_rf_xgb_ensemble.png", "roc_curve.png"],
         "KNN (Baseline)": ["confusion_matrix.png", "roc_curve.png"],
-        "SVM": ["fine_tuned_confusion_matrix.png", "fine_tuned_roc_curve.png"],
     }
     charts = [folder / chart for chart in chart_names.get(name, [])]
     charts = [chart for chart in charts if chart.exists()]
@@ -1054,9 +1032,15 @@ def render_model_comparison():
         use_container_width=True
     )
 
-    if model_name in {"Logistic Regression", "XGBoost", "KNN (Baseline)", "SVM"}:
+    if model_name in {"Logistic Regression", "XGBoost", "KNN (Baseline)"}:
         st.divider()
         render_saved_charts(model_name)
+
+    if model_name == "SVM":
+        st.divider()
+        render_svm_details()
+
+def render_all_models_comparison():
 
     summaries = {}
 
@@ -1167,6 +1151,54 @@ def render_model_comparison():
 # 11. EDA PAGE
 # ============================================================
 
+def feature_inventory():
+
+    rows = []
+    for feature in FEATURES:
+        if feature == "month":
+            feature_type = "Cyclic numeric"
+            details = "Months 1–12; encoded as sine and cosine"
+        elif feature == "speed_limit_zone":
+            feature_type = "Discrete numeric"
+            details = ", ".join(map(str, SPEED_LIMITS))
+        elif feature in NUMERIC:
+            feature_type = "Continuous numeric"
+            details = "Missing values imputed; standardized"
+        elif feature in ORDINAL:
+            feature_type = "Ordinal category"
+            details = " < ".join(ORDINAL[feature])
+        else:
+            feature_type = "Categorical"
+            details = ", ".join(NOMINAL[feature])
+
+        rows.append({"Feature": pretty(feature), "Type": feature_type, "Values / handling": details})
+
+    return pd.DataFrame(rows)
+
+
+def render_dataset_overview():
+
+    st.subheader("Dataset Overview")
+    st.write(
+        "The model uses road, weather, time, and location information to predict accident severity. "
+        f"The target is `{TARGET}`."
+    )
+
+    overview = st.columns(3)
+    overview[0].metric("Input features", len(FEATURES))
+    overview[1].metric("Severity classes", len(TARGET_NAMES))
+    overview[2].metric("Raw dataset", CSV_PATH.name if CSV_PATH.exists() else "Not found")
+
+    st.markdown("### All model input features")
+    st.dataframe(feature_inventory(), width="stretch", hide_index=True)
+
+    st.markdown("### Prediction target")
+    target_rows = [
+        {"Class": name.replace("_", " ").title(), "Encoded label": code}
+        for name, code in TARGET_MAP.items()
+    ]
+    st.dataframe(pd.DataFrame(target_rows), width="stretch", hide_index=True)
+
 def render_eda():
 
     st.subheader( "Exploratory Data Analysis" )
@@ -1237,10 +1269,6 @@ def render_eda():
 
         st.altair_chart( hbar( rates, "Condition", "Major rate", "#d64545", ".1%", width=560 ) )
 
-    st.markdown("### Correlation")
-
-    st.altair_chart( correlation_heatmap(eda) )
-
     with st.expander("Numeric summary statistics"):
 
         st.dataframe( eda[ list(SAMPLE_RANGES) + list(CATEGORICAL_NUM) ].describe().T.round(3), width="stretch" )
@@ -1252,7 +1280,7 @@ def render_eda():
 
 if comparison_only:
 
-    compare_tab, eda_tab = st.tabs([ "Compare Results", "Show EDA" ])
+    compare_tab, eda_tab, overview_tab = st.tabs([ "Compare Results", "Show EDA", "Dataset Overview" ])
 
     with compare_tab:
         render_all_models_comparison()
@@ -1260,10 +1288,13 @@ if comparison_only:
     with eda_tab:
         render_eda()
 
+    with overview_tab:
+        render_dataset_overview()
+
     st.stop()
 
 
-tab_labels = [ "Prediction", "Model Comparison", "Major Scenarios", "Feature Signal", ]
+tab_labels = [ "Prediction", "Model Comparison", "Major Scenarios", "Feature Signal" ]
 tabs = st.tabs(tab_labels)
 tab_predict, tab_compare, tab_major, tab_signal = tabs
 
@@ -1369,149 +1400,57 @@ with tab_compare:
 
 
 # ============================================================
-# TAB 3: MAJOR SCENARIOS  (now: all predicted classes)
+# TAB 3: MAJOR SCENARIOS
 # ============================================================
 
 with tab_major:
 
-    st.subheader( f"Scenarios by predicted severity ({model_name})" )
+    st.subheader( f"Scenarios predicted as Major ({model_name})" )
 
     if pre is None or model is None:
-        st.warning( "Preprocessor or model not found. Check the Prediction tab." )
+
+        st.warning( "Preprocessor or model not found. " "Check the Prediction tab." )
+
     else:
 
-        if st.button("Generate a new random batch", key="new_batch"):
-            st.session_state["seed"] = st.session_state.get("seed", 0) + 1
+        if st.button("Generate a new random batch"):
 
-        seed = st.session_state.get("seed", 0)
+            st.session_state["seed"] = ( st.session_state.get("seed", 0) + 1 )
+
+        seed = st.session_state.get( "seed", 0 )
+
         scen = score_random_scenarios( model_name, model_mtime, seed, N_SCENARIOS )
 
-        # --- counts + rates for all three predicted classes -----------------
-        counts = (
-            scen["Predicted"]
-            .value_counts()
-            .reindex(CLASS_ORDER)
-            .fillna(0)
-            .astype(int)
-        )
-        rate_df = pd.DataFrame({
-            "Predicted class": counts.index,
-            "Scenarios": counts.values,
-            "Rate": counts.values / len(scen),
-        })
+        major = scen[ scen["Predicted"] == "Major" ]
 
-        st.markdown("### Predicted class distribution")
-        st.dataframe(
-            rate_df.style.format({"Rate": "{:.2%}", "Scenarios": "{:,}"}),
-            width="stretch", hide_index=True,
-        )
+        m1, m2, m3 = st.columns(3)
 
-        # bar chart of the three rates, colored like the app's classes
-        base = alt.Chart(rate_df).encode(
-            x=alt.X("Predicted class:N", sort=CLASS_ORDER,
-                    axis=alt.Axis(labelAngle=0), title=None),
-            y=alt.Y("Rate:Q", axis=alt.Axis(format="%"), title="Share of scenarios"),
-        )
-        bars = base.mark_bar().encode(
-            color=alt.Color("Predicted class:N", scale=CLASS_SCALE, legend=None)
-        )
-        labels = base.mark_text(dy=-8).encode(text=alt.Text("Rate:Q", format=".1%"))
-        st.altair_chart((bars + labels).properties(width=460, height=280))
+        m1.metric( "Random scenarios tested", f"{len(scen):,}" )
 
-        st.caption(
-            "On uniformly random inputs the model rarely predicts Minor. "
-            "That is consistent with Minor occupying a narrow region between "
-            "the two dominant classes, not with the model being unable to see it. "
-            "Use the selector below to inspect the rows the model scores highest "
-            "for any class."
-        )
+        m2.metric( "Predicted as Major", f"{len(major):,} ({len(major) / len(scen):.1%})" )
 
-        # --- per-class breakdown using each class's OWN probability ---------
-        st.markdown("### Probability by predicted class")
-        rows = []
-        for cls in CLASS_ORDER:
-            group = scen[scen["Predicted"] == cls]
-            own_col = f"P({cls})"
-            if own_col in group.columns and len(group) > 0:
-                own = group[own_col]
-                rows.append({
-                    "Predicted class": cls,
-                    "Scenarios": int(len(group)),
-                    "Min own-class prob.": float(own.min()),
-                    "Mean own-class prob.": float(own.mean()),
-                    "Max own-class prob.": float(own.max()),
-                })
-            else:
-                rows.append({
-                    "Predicted class": cls,
-                    "Scenarios": 0,
-                    "Min own-class prob.": np.nan,
-                    "Mean own-class prob.": np.nan,
-                    "Max own-class prob.": np.nan,
-                })
-        breakdown = pd.DataFrame(rows).set_index("Predicted class").reindex(CLASS_ORDER)
-        st.dataframe(
-            breakdown.style.format({
-                "Scenarios": "{:,}",
-                "Min own-class prob.": "{:.1%}",
-                "Mean own-class prob.": "{:.1%}",
-                "Max own-class prob.": "{:.1%}",
-            }, na_rep="—"),
-            width="stretch",
-        )
+        m3.metric( "Highest Major probability", f"{scen['Major probability'].max():.1%}" )
 
-        # --- inspect one class at a time ------------------------------------
-        st.markdown("### Sample scenarios")
-        chosen = st.radio(
-            "Inspect predicted class",
-            CLASS_ORDER,
-            horizontal=True,
-            key="scenario_class",
-        )
+        st.caption( "Scenarios are randomly generated over the feature " "ranges. They do not represent the real data distribution." )
 
-        own_col = f"P({chosen})"
+        if len(major) >= 30:
 
-        if own_col not in scen.columns:
-            st.info(f"Probability column {own_col} is missing. Rerun the batch.")
+            group = major
+            note = "Scenarios predicted as Major"
+
         else:
-            # Always rank by the chosen class's own probability,
-            # so Minor rows are shown even when none cross the argmax line.
-            top_n = max(15, int(0.05 * len(scen)))
-            subset = scen.nlargest(top_n, own_col)
-            exact_hits = int((scen["Predicted"] == chosen).sum())
 
-            if exact_hits >= 15:
-                note = (
-                    f"{exact_hits:,} of {len(scen):,} scenarios were predicted "
-                    f"as {chosen}. Showing the {len(subset):,} with the "
-                    f"highest {own_col}."
-                )
-            else:
-                note = (
-                    f"Only {exact_hits:,} of {len(scen):,} scenarios were predicted "
-                    f"as {chosen}. Showing the {len(subset):,} rows where the model "
-                    f"scores {chosen} highest."
-                )
+            group = scen.nlargest( max(30, int(0.05 * len(scen))), "Major probability" )
 
-            st.caption(note)
+            note = ( f"Only {len(major)} scenarios were predicted as Major. " "Showing the highest-risk scenarios instead." )
 
-            display_cols = ["Predicted", "Major probability", own_col] + ALL_FEATURES
-            display_cols = [c for c in display_cols if c in subset.columns]
+        st.markdown( f"### Sample inputs - {note}" )
 
-            top = subset[display_cols].head(15)
+        cols = [ "Major probability", "Predicted" ] + ALL_FEATURES
 
-            st.dataframe(
-                top.round({
-                    "latitude": 4,
-                    "longitude": 4,
-                    "temperature_celsius": 1,
-                    "visibility_km": 1,
-                    "Major probability": 3,
-                    own_col: 3,
-                }),
-                width="stretch",
-                hide_index=True,
-            )
+        top = group.sort_values( "Major probability", ascending=False ).head(15)[cols]
+
+        st.dataframe( top.round({ "latitude": 4, "longitude": 4, "temperature_celsius": 1, "visibility_km": 1, "Major probability": 3, }), width="stretch", hide_index=True )
 
 # ============================================================
 # TAB 4: FEATURE SIGNAL
