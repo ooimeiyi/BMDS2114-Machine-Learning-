@@ -249,7 +249,11 @@ def score_random_scenarios(model_name, mtime, seed, n):
 
     proba, classes = predict_major( selected_model, selected_pre, raw )
 
-    raw["Major probability"] = proba[ :, classes.index(MAJOR) ]
+    # Keep every class probability so each tab can key off the right signal.
+    for code in classes:
+        raw[f"P({TARGET_NAMES[code]})"] = proba[:, classes.index(code)]
+
+    raw["Major probability"] = proba[:, classes.index(MAJOR)]
 
     predictions = class_predictions( proba, classes, model_name )
 
@@ -1370,58 +1374,150 @@ with tab_compare:
 
 
 # ============================================================
-# TAB 3: MAJOR SCENARIOS
+# TAB 3: MAJOR SCENARIOS  (now: all predicted classes)
 # ============================================================
 
 with tab_major:
 
-    st.subheader( f"Scenarios predicted as Major ({model_name})" )
+    st.subheader( f"Scenarios by predicted severity ({model_name})" )
 
     if pre is None or model is None:
-
-        st.warning( "Preprocessor or model not found. " "Check the Prediction tab." )
-
+        st.warning( "Preprocessor or model not found. Check the Prediction tab." )
     else:
 
-        if st.button("Generate a new random batch"):
+        if st.button("Generate a new random batch", key="new_batch"):
+            st.session_state["seed"] = st.session_state.get("seed", 0) + 1
 
-            st.session_state["seed"] = ( st.session_state.get("seed", 0) + 1 )
-
-        seed = st.session_state.get( "seed", 0 )
-
+        seed = st.session_state.get("seed", 0)
         scen = score_random_scenarios( model_name, model_mtime, seed, N_SCENARIOS )
 
-        major = scen[ scen["Predicted"] == "Major" ]
+        # --- counts + rates for all three predicted classes -----------------
+        counts = (
+            scen["Predicted"]
+            .value_counts()
+            .reindex(CLASS_ORDER)
+            .fillna(0)
+            .astype(int)
+        )
+        rate_df = pd.DataFrame({
+            "Predicted class": counts.index,
+            "Scenarios": counts.values,
+            "Rate": counts.values / len(scen),
+        })
 
-        m1, m2, m3 = st.columns(3)
+        st.markdown("### Predicted class distribution")
+        st.dataframe(
+            rate_df.style.format({"Rate": "{:.2%}", "Scenarios": "{:,}"}),
+            width="stretch", hide_index=True,
+        )
 
-        m1.metric( "Random scenarios tested", f"{len(scen):,}" )
+        # bar chart of the three rates, colored like the app's classes
+        base = alt.Chart(rate_df).encode(
+            x=alt.X("Predicted class:N", sort=CLASS_ORDER,
+                    axis=alt.Axis(labelAngle=0), title=None),
+            y=alt.Y("Rate:Q", axis=alt.Axis(format="%"), title="Share of scenarios"),
+        )
+        bars = base.mark_bar().encode(
+            color=alt.Color("Predicted class:N", scale=CLASS_SCALE, legend=None)
+        )
+        labels = base.mark_text(dy=-8).encode(text=alt.Text("Rate:Q", format=".1%"))
+        st.altair_chart((bars + labels).properties(width=460, height=280))
 
-        m2.metric( "Predicted as Major", f"{len(major):,} ({len(major) / len(scen):.1%})" )
+        st.caption(
+            "On uniformly random inputs the model rarely predicts Minor. "
+            "That is consistent with Minor occupying a narrow region between "
+            "the two dominant classes, not with the model being unable to see it. "
+            "Use the selector below to inspect the rows the model scores highest "
+            "for any class."
+        )
 
-        m3.metric( "Highest Major probability", f"{scen['Major probability'].max():.1%}" )
+        # --- per-class breakdown using each class's OWN probability ---------
+        st.markdown("### Probability by predicted class")
+        rows = []
+        for cls in CLASS_ORDER:
+            group = scen[scen["Predicted"] == cls]
+            own_col = f"P({cls})"
+            if own_col in group.columns and len(group) > 0:
+                own = group[own_col]
+                rows.append({
+                    "Predicted class": cls,
+                    "Scenarios": int(len(group)),
+                    "Min own-class prob.": float(own.min()),
+                    "Mean own-class prob.": float(own.mean()),
+                    "Max own-class prob.": float(own.max()),
+                })
+            else:
+                rows.append({
+                    "Predicted class": cls,
+                    "Scenarios": 0,
+                    "Min own-class prob.": np.nan,
+                    "Mean own-class prob.": np.nan,
+                    "Max own-class prob.": np.nan,
+                })
+        breakdown = pd.DataFrame(rows).set_index("Predicted class").reindex(CLASS_ORDER)
+        st.dataframe(
+            breakdown.style.format({
+                "Scenarios": "{:,}",
+                "Min own-class prob.": "{:.1%}",
+                "Mean own-class prob.": "{:.1%}",
+                "Max own-class prob.": "{:.1%}",
+            }, na_rep="—"),
+            width="stretch",
+        )
 
-        st.caption( "Scenarios are randomly generated over the feature " "ranges. They do not represent the real data distribution." )
+        # --- inspect one class at a time ------------------------------------
+        st.markdown("### Sample scenarios")
+        chosen = st.radio(
+            "Inspect predicted class",
+            CLASS_ORDER,
+            horizontal=True,
+            key="scenario_class",
+        )
 
-        if len(major) >= 30:
+        own_col = f"P({chosen})"
 
-            group = major
-            note = "Scenarios predicted as Major"
-
+        if own_col not in scen.columns:
+            st.info(f"Probability column {own_col} is missing. Rerun the batch.")
         else:
+            # Always rank by the chosen class's own probability,
+            # so Minor rows are shown even when none cross the argmax line.
+            top_n = max(15, int(0.05 * len(scen)))
+            subset = scen.nlargest(top_n, own_col)
+            exact_hits = int((scen["Predicted"] == chosen).sum())
 
-            group = scen.nlargest( max(30, int(0.05 * len(scen))), "Major probability" )
+            if exact_hits >= 15:
+                note = (
+                    f"{exact_hits:,} of {len(scen):,} scenarios were predicted "
+                    f"as {chosen}. Showing the {len(subset):,} with the "
+                    f"highest {own_col}."
+                )
+            else:
+                note = (
+                    f"Only {exact_hits:,} of {len(scen):,} scenarios were predicted "
+                    f"as {chosen}. Showing the {len(subset):,} rows where the model "
+                    f"scores {chosen} highest."
+                )
 
-            note = ( f"Only {len(major)} scenarios were predicted as Major. " "Showing the highest-risk scenarios instead." )
+            st.caption(note)
 
-        st.markdown( f"### Sample inputs - {note}" )
+            display_cols = ["Predicted", "Major probability", own_col] + ALL_FEATURES
+            display_cols = [c for c in display_cols if c in subset.columns]
 
-        cols = [ "Major probability", "Predicted" ] + ALL_FEATURES
+            top = subset[display_cols].head(15)
 
-        top = group.sort_values( "Major probability", ascending=False ).head(15)[cols]
-
-        st.dataframe( top.round({ "latitude": 4, "longitude": 4, "temperature_celsius": 1, "visibility_km": 1, "Major probability": 3, }), width="stretch", hide_index=True )
-
+            st.dataframe(
+                top.round({
+                    "latitude": 4,
+                    "longitude": 4,
+                    "temperature_celsius": 1,
+                    "visibility_km": 1,
+                    "Major probability": 3,
+                    own_col: 3,
+                }),
+                width="stretch",
+                hide_index=True,
+            )
+            
 # ============================================================
 # TAB 4: FEATURE SIGNAL
 # ============================================================
