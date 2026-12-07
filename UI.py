@@ -37,7 +37,7 @@ MLP_DIR = HERE / "results" / "mlp"
 
 MLP_STAGES = { "Baseline": MLP_DIR / "baseline", "Fine-tuned": MLP_DIR / "tuned", }
 
-MODELS = { "KNN (Baseline)": { "model": HERE / "results" / "knn" / "knn_baseline.joblib", "summary": HERE / "results" / "knn" / "knn_results_summary.csv", "importance": HERE / "results" / "knn" / "knn_feature_importance.csv"},  "Logistic Regression": { "model": HERE / "results" / "logistic_regression" / "logistic_regression_model.joblib", "summary": HERE / "results" / "logistic_regression" / "lr_results_summary.csv", "importance": HERE / "results" / "logistic_regression" / "feature_importance.csv", },  "XGBoost": { "model": HERE / "results" / "xgboost_final" / "xgb_rf_ensemble.joblib", "summary": HERE / "results" / "xgboost_final" / "xgb_results_summary.csv", },  "MLP": { "model": HERE / "results" / "mlp" / "tuned" / "final_model.joblib", "summary": HERE / "results" / "mlp" / "results_summary.csv", },
+MODELS = { "KNN (Baseline)": { "model": HERE / "results" / "knn" / "knn_baseline.joblib", "summary": HERE / "results" / "knn" / "knn_results_summary.csv", "importance": HERE / "results" / "knn" / "knn_feature_importance.csv"},  "Logistic Regression": { "model": HERE / "results" / "logistic_regression" / "logistic_regression_model.joblib", "summary": HERE / "results" / "logistic_regression" / "lr_results_summary.csv", "importance": HERE / "results" / "logistic_regression" / "feature_importance.csv", },  "XGBoost": { "model": HERE / "results" / "xgboost_final" / "xgb_rf_ensemble.joblib", "summary": HERE / "results" / "xgboost_final" / "xgb_results_summary.csv", },  "MLP": { "model": HERE / "results" / "mlp" / "tuned" / "final_model.joblib", "summary": HERE / "results" / "mlp" / "results_summary.csv", "importance": HERE / "results" / "mlp" / "tuned" / "feature_importance.csv", },
     "SVM": {
         "model": HERE / "results" / "svm" / "svm_fine_tuned.joblib",
         "summary": HERE / "results" / "svm" / "svm_results_summary.csv",
@@ -325,6 +325,26 @@ def grouped_importance(model, pre, selected_model):
             if {"Feature", "Importance"}.issubset(df.columns):
                 df["Importance"] = pd.to_numeric(df["Importance"], errors="coerce")
                 return df[["Feature", "Importance"]].dropna()
+        return None
+
+    if selected_model == "MLP":
+        path = MODELS[selected_model].get("importance")
+        if path and path.exists():
+            df = pd.read_csv(path)
+            feature_col = next(
+                (column for column in ["Feature", "feature", "Unnamed: 0"] if column in df.columns),
+                None,
+            )
+            value_col = next(
+                (column for column in ["Macro F1 drop", "Importance", "importance"] if column in df.columns),
+                None,
+            )
+            if feature_col and value_col:
+                df = df[[feature_col, value_col]].rename(
+                    columns={feature_col: "Feature", value_col: "Importance"}
+                )
+                df["Importance"] = pd.to_numeric(df["Importance"], errors="coerce")
+                return df.dropna().sort_values("Importance", ascending=False)
         return None
 
     # Logistic Regression uses its saved feature importance file.
@@ -1127,13 +1147,7 @@ def render_all_models_comparison():
             color="Model:N"
         )
 
-        st.altair_chart(
-            (chart.mark_bar() + chart.mark_text(
-                dy=-8,
-                text="Value:Q"
-            )),
-            use_container_width=True
-        )
+        st.altair_chart(chart.mark_bar(), use_container_width=True)
             # Identify the best model based on Macro F1-score.
         if "F1" in results.columns:
             best_model = results["F1"].idxmax()
@@ -1495,6 +1509,14 @@ with tab_signal:
             st.caption(
                 "Importance is the macro-F1 decrease after shuffling one feature "
                 "group on a stratified sample. Run `python KNN.py` to generate it."
+            )
+
+        elif model_name == "MLP":
+
+            right.markdown("**Model feature importance**")
+            st.caption(
+                "Permutation importance from the tuned MLP: the Macro F1-score drop "
+                "after shuffling each feature group on a held-out sample."
             )
 
         else:
