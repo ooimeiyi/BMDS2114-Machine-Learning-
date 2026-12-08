@@ -53,24 +53,31 @@ SCORING = macro_f1_scorer
 BASELINE_PARAMS = {"n_estimators": 150, "max_depth": 4, "learning_rate": 0.05,
                    "min_child_weight": 3, "subsample": 0.8,
                    "colsample_bytree": 0.8, "reg_lambda": 2.0}
+
 PARAM_DISTRIBUTIONS = {
     # Keep the search modest to reduce overfitting to the CV folds.
-    "n_estimators": [150, 200, 250, 300, 350], "max_depth": [3, 4, 5, 6],
-    "learning_rate": [0.03, 0.05, 0.08, 0.1],
-    "min_child_weight": [3, 5, 10, 15], "subsample": [0.7, 0.8, 0.9],
-    "colsample_bytree": [0.65, 0.8, 0.95], "gamma": [0, 0.1, 0.3, 0.7],
-    "reg_alpha": [0, 0.01, 0.1], "reg_lambda": [1.0, 2.0, 5.0, 10.0],
+    "n_estimators": [150, 200, 250, 300, 350],  # Number of boosting trees
+    "max_depth": [3, 4, 5, 6],                  # Maximum depth of each tree
+    "learning_rate": [0.03, 0.05, 0.08, 0.1],   # Controls how much each tree contributes
+    "min_child_weight": [3, 5, 10, 15],         # Minimum weight required in a child node 
+    "subsample": [0.7, 0.8, 0.9],               # Percentage of training samples used per tree
+    "colsample_bytree": [0.65, 0.8, 0.95],      # Percentage of features used per tree 
+    "gamma": [0, 0.1, 0.3, 0.7],                # Minimum loss reduction required to split a node
+    "reg_alpha": [0, 0.01, 0.1],                # L1 regularisation to reduce overfitting
+    "reg_lambda": [1.0, 2.0, 5.0, 10.0],        # L2 regularisation to control model complexity
 }
 RF_BASELINE_PARAMS = {
-    "n_estimators": 120, "max_depth": 16,
-    "min_samples_leaf": 2, "max_features": "sqrt",
+    "n_estimators": 120,        # Number of trees in the Random Forest
+    "max_depth": 16,            # Maximum depth of each tree
+    "min_samples_leaf": 2,      # Minimum samples required in each leaf node
+    "max_features": "sqrt",     # Number of features considered for each split
 }
 RF_PARAM_DISTRIBUTIONS = {
-    "n_estimators": [100, 150, 200],
-    "max_depth": [12, 16, 22, None],
-    "min_samples_split": [2, 5, 10],
-    "min_samples_leaf": [1, 2, 4],
-    "max_features": ["sqrt", 0.7],
+    "n_estimators": [100, 150, 200],    # Number of trees to test
+    "max_depth": [12, 16, 22, None],    # Maximum tree depth to test (None means unlimited)
+    "min_samples_split": [2, 5, 10],    # Minimum samples required to split a node
+    "min_samples_leaf": [1, 2, 4],      # Minimum samples required in a leaf node
+    "max_features": ["sqrt", 0.7],      # Number or percentage of features considered per split
 }
 
 
