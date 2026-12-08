@@ -15,7 +15,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     accuracy_score, precision_score, recall_score, f1_score,
     confusion_matrix, classification_report, roc_auc_score,
-    roc_curve, auc
+    roc_curve, auc, ConfusionMatrixDisplay
 )
 from sklearn.preprocessing import label_binarize
 from sklearn.model_selection import (
@@ -262,21 +262,23 @@ def save_results(model, comparison, y_test, pred, prob,
         }, f, indent=4)
 
     # Confusion matrix chart
-    plt.figure(figsize=(7, 5))
-    plt.imshow(cm, cmap="Blues")
-    plt.xticks(range(3), names, rotation=20)
-    plt.yticks(range(3), names)
-    plt.xlabel("Predicted")
-    plt.ylabel("Actual")
-    plt.title("Logistic Regression - Confusion Matrix")
+    figure, axis = plt.subplots(figsize=(7, 6))
 
-    for i in range(3):
-        for j in range(3):
-            plt.text(j, i, f"{cm[i, j]:,}", ha="center", va="center")
+    ConfusionMatrixDisplay.from_predictions(
+        y_test, pred,
+        labels=CLASSES,
+        display_labels=names,
+        values_format=",d",
+        cmap="Blues",
+        ax=axis,
+        colorbar=True
+    )
 
-    plt.tight_layout()
-    plt.savefig(OUT / "confusion_matrix.png", dpi=300)
-    plt.close()
+    axis.set_title("Logistic Regression - Confusion Matrix")
+
+    figure.tight_layout()
+    figure.savefig(OUT / "confusion_matrix.png", dpi=200)
+    plt.close(figure)
 
     # ROC curve
     y_bin = label_binarize(y_test, classes=CLASSES)
