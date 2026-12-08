@@ -1341,6 +1341,41 @@ def render_eda():
 
         st.altair_chart( hbar( rates, "Condition", "Major rate", "#d64545", ".1%", width=560 ) )
 
+    st.markdown("### Correlation heatmap")
+
+    correlation_features = {
+        "latitude": "Latitude",
+        "longitude": "Longitude",
+        "temperature_celsius": "Temperature",
+        "visibility_km": "Visibility",
+        "speed_limit_zone": "Speed limit",
+        "month": "Month",
+    }
+    feature_order = list(correlation_features.values())
+
+    correlation = (eda[list(correlation_features)].rename(columns=correlation_features).corr(method="pearson"))
+
+    heatmap_data = (correlation.rename_axis("row_feature").reset_index().melt(id_vars="row_feature",var_name="column_feature",value_name="pearson_r"))
+
+    base = alt.Chart(heatmap_data).encode(
+        x=alt.X("column_feature:N", sort=feature_order, title=None),
+        y=alt.Y("row_feature:N", sort=feature_order, title=None),
+        tooltip=[
+            alt.Tooltip("row_feature:N", title="Feature 1"),
+            alt.Tooltip("column_feature:N", title="Feature 2"),
+            alt.Tooltip("pearson_r:Q", title="Pearson r", format=".3f")
+        ]
+    )
+
+    cells = base.mark_rect(stroke="white").encode(color=alt.Color("pearson_r:Q",title="Pearson r",scale=alt.Scale(domain=[-1, 1], scheme="redblue", reverse=True)))
+    labels = base.mark_text(fontSize=12).encode(text=alt.Text("pearson_r:Q", format=".3f"),color=alt.condition("abs(datum.pearson_r) > 0.65",alt.value("white"),alt.value("#172033")))
+
+    st.altair_chart((cells + labels).properties(height=340))
+    st.caption(
+        f"Pearson correlation between numerical predictors "
+        f"in the {len(eda):,}-record EDA sample."
+    )
+
     with st.expander("Numeric summary statistics"):
 
         st.dataframe( eda[ list(SAMPLE_RANGES) + list(CATEGORICAL_NUM) ].describe().T.round(3), width="stretch" )
