@@ -137,6 +137,53 @@ def score(y, probabilities, predictions=None):
     return metrics, predictions, per_class
 
 
+def build_class_metrics_with_accuracy(class_tables, model_summary):
+    """Combine class metrics with one-vs-rest, macro-average, and overall accuracy."""
+    rows = []
+    for model_name, per_class in class_tables.items():
+        total_records = int(per_class["Rows"].sum())
+        class_accuracies = {}
+
+        for class_name, values in per_class.iterrows():
+            true_positive = int(round(values["Recall"] * values["Rows"]))
+            false_negative = int(values["Rows"] - true_positive)
+            false_positive = int(round(
+                true_positive / values["Precision"] - true_positive
+            )) if values["Precision"] else 0
+            class_accuracy = 1.0 - (false_positive + false_negative) / total_records
+            class_accuracies[class_name] = class_accuracy
+            rows.append({
+                "Model": model_name,
+                "Class / Average": class_name,
+                "Accuracy": class_accuracy,
+                "Precision": values["Precision"],
+                "Recall": values["Recall"],
+                "F1-score": values["F1"],
+                "Records": int(values["Rows"]),
+            })
+
+        rows.append({
+            "Model": model_name,
+            "Class / Average": "Macro Average",
+            "Accuracy": float(np.mean(list(class_accuracies.values()))),
+            "Precision": float(per_class["Precision"].mean()),
+            "Recall": float(per_class["Recall"].mean()),
+            "F1-score": float(per_class["F1"].mean()),
+            "Records": total_records,
+        })
+        rows.append({
+            "Model": model_name,
+            "Class / Average": "Overall test metrics",
+            "Accuracy": float(model_summary.loc[model_name, "Accuracy"]),
+            "Precision": float(model_summary.loc[model_name, "Precision"]),
+            "Recall": float(model_summary.loc[model_name, "Recall"]),
+            "F1-score": float(model_summary.loc[model_name, "F1"]),
+            "Records": total_records,
+        })
+
+    return pd.DataFrame(rows)
+
+
 # Compare unweighted and balanced fitting on a held-out validation partition.
 def select_class_weight(model_factory, params, X_fit, y_fit, X_val, y_val):
     candidates = []
@@ -442,6 +489,17 @@ def main():
     }])
     rf_summary.to_csv(RF_RESULT_DIR / "rf_results_summary.csv", index=False)
     rf_per_class.to_csv(RF_RESULT_DIR / "rf_per_class.csv", index_label="Class")
+    all_class_tables = {**class_tables, "Random Forest fine-tuned": rf_per_class}
+    all_model_summary = pd.concat([summary, rf_summary], ignore_index=True).set_index("Model")
+    class_metrics_with_accuracy = build_class_metrics_with_accuracy(
+        all_class_tables, all_model_summary
+    )
+    class_metrics_with_accuracy.to_csv(
+        RESULT_DIR / "xgb_class_metrics_with_accuracy.csv", index=False
+    )
+    class_metrics_with_accuracy.to_csv(
+        ENSEMBLE_RESULT_DIR / "class_metrics_with_accuracy.csv", index=False
+    )
     pd.DataFrame(
         confusion_matrix(y_test, rf_predictions, labels=LABELS),
         index=NAMES, columns=NAMES,

@@ -102,6 +102,50 @@ def save_permutation_importance(model, X_eval, y_eval):
     return importance
 
 
+def build_class_metrics_with_accuracy(per_class, confusion, metrics):
+    """Add one-vs-rest class accuracy and macro/overall rows to KNN metrics."""
+    total = int(confusion.sum())
+    rows = []
+    class_accuracies = []
+    for index, class_name in enumerate(NAMES):
+        true_positive = int(confusion[index, index])
+        false_negative = int(confusion[index, :].sum() - true_positive)
+        false_positive = int(confusion[:, index].sum() - true_positive)
+        true_negative = total - true_positive - false_negative - false_positive
+        class_accuracy = (true_positive + true_negative) / total
+        class_accuracies.append(class_accuracy)
+        values = per_class.loc[class_name]
+        rows.append({
+            "Model": "KNN (Baseline)",
+            "Class / Average": class_name,
+            "Accuracy": class_accuracy,
+            "Precision": values["Precision"],
+            "Recall": values["Recall"],
+            "F1-score": values["F1"],
+            "Records": int(values["Rows"]),
+        })
+
+    rows.append({
+        "Model": "KNN (Baseline)",
+        "Class / Average": "Macro Average",
+        "Accuracy": float(np.mean(class_accuracies)),
+        "Precision": float(per_class["Precision"].mean()),
+        "Recall": float(per_class["Recall"].mean()),
+        "F1-score": float(per_class["F1"].mean()),
+        "Records": total,
+    })
+    rows.append({
+        "Model": "KNN (Baseline)",
+        "Class / Average": "Overall test metrics",
+        "Accuracy": float(metrics["accuracy"]),
+        "Precision": float(metrics["precision_macro"]),
+        "Recall": float(metrics["recall_macro"]),
+        "F1-score": float(metrics["f1_macro"]),
+        "Records": total,
+    })
+    return pd.DataFrame(rows)
+
+
 def save_model_plots(y_true, predictions, probabilities):
     """Save the confusion matrix and one-vs-rest multi-class ROC curve."""
     figure, axis = plt.subplots(figsize=(7, 6))
@@ -184,8 +228,12 @@ def main():
     per_class = per_class.rename(columns={"precision": "Precision", "recall": "Recall",
                                           "f1-score": "F1", "support": "Rows"})
     pd.concat({"Baseline": per_class}).to_csv(RESULT_DIR / "knn_per_class.csv")
-    pd.DataFrame(confusion_matrix(y_eval, pred, labels=LABELS),
-                 index=NAMES, columns=NAMES).to_csv(RESULT_DIR / "knn_confusion.csv")
+    confusion = confusion_matrix(y_eval, pred, labels=LABELS)
+    pd.DataFrame(confusion, index=NAMES, columns=NAMES).to_csv(
+        RESULT_DIR / "knn_confusion.csv"
+    )
+    class_metrics = build_class_metrics_with_accuracy(per_class, confusion, metrics)
+    class_metrics.to_csv(RESULT_DIR / "knn_class_metrics_with_accuracy.csv", index=False)
     save_model_plots(y_eval, pred, probs)
     save_permutation_importance(model, X_eval, y_eval)
     joblib.dump(model, RESULT_DIR / "knn_baseline.joblib", compress=3)
