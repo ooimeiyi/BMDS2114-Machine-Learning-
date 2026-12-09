@@ -26,4 +26,4 @@ saved X_train.parquet (107.2 MB)
 saved y_train.parquet (2.1 MB)
 saved X_test.parquet (26.8 MB)
 saved y_test.parquet (0.5 MB)
-Total time: 1.1 min
+Total time: 1.0 min

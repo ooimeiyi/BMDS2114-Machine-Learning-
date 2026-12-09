@@ -114,6 +114,16 @@ def objective(y, pred):
     ])
 
 
+def format_params(params):
+    formatted = {}
+    for key, value in params.items():
+        if isinstance(value, (float, np.floating)):
+            formatted[key] = f"{value:.4f}"
+        else:
+            formatted[key] = value
+    return formatted
+
+
 # TUNING
 def scorer(model, X, y):
     return objective(y, model.predict(X))
@@ -185,8 +195,8 @@ def find_thresholds(params, X_sample, y_sample):
     if minor is None:
         print("No useful threshold improvement. Using argmax.")
     else:
-        print(f"Minor threshold: {minor}")
-        print(f"Major threshold: {major}")
+        print(f"Minor threshold: {minor:.4f}")
+        print(f"Major threshold: {major:.4f}")
 
     del prob
     gc.collect()
@@ -202,7 +212,7 @@ def train_evaluate(name, params, X_train, y_train, X_test, y_test,
     start = time.time()
     model.fit(X_train, y_train)
 
-    print(f"Training time: {(time.time() - start) / 60:.2f} minutes")
+    print(f"Training time: {(time.time() - start) / 60:.4f} minutes")
     print(f"Evaluating {name} on ALL {len(y_test):,} test rows...")
 
     prob = probabilities(model, X_test)
@@ -213,7 +223,7 @@ def train_evaluate(name, params, X_train, y_train, X_test, y_test,
         **metrics(y_test, pred, prob)
     }
 
-    print(pd.Series(result).to_string())
+    print(pd.Series(result).to_string(float_format=lambda x: f"{x:.4f}"))
 
     return model, result, pred, prob
 
@@ -243,7 +253,7 @@ def save_results(model, comparison, y_test, pred, prob,
 
     report = classification_report(
         y_test, pred, labels=CLASSES,
-        target_names=names, zero_division=0
+        target_names=names, zero_division=0, digits=4
     )
     (OUT / "classification_report.txt").write_text(report, encoding="utf-8")
 
@@ -286,7 +296,7 @@ def save_results(model, comparison, y_test, pred, prob,
 
     for i, name in enumerate(names):
         fpr, tpr, _ = roc_curve(y_bin[:, i], prob[:, i])
-        plt.plot(fpr, tpr, label=f"{name} (AUC={auc(fpr, tpr):.3f})")
+        plt.plot(fpr, tpr, label=f"{name} (AUC={auc(fpr, tpr):.4f})")
 
     plt.plot([0, 1], [0, 1], "k--", label="Random Guess")
     plt.xlabel("False Positive Rate")
@@ -315,7 +325,7 @@ def main():
 
     print("\nFinding tuned parameters...")
     tuned_params = grid_search(X_fit, y_fit, PARAM_GRID)
-    print("Tuned parameters:", tuned_params)
+    print("Tuned parameters:", format_params(tuned_params))
 
     print("\nFine-tuning parameters...")
     C = tuned_params["C"]
@@ -324,7 +334,7 @@ def main():
         "class_weight": [tuned_params["class_weight"]]
     }
     fine_params = grid_search(X_fit, y_fit, fine_grid)
-    print("Fine-tuned parameters:", fine_params)
+    print("Fine-tuned parameters:", format_params(fine_params))
 
     print("\n[3/5] Searching thresholds...")
     minor, major = find_thresholds(fine_params, X_sample, y_sample)
@@ -366,7 +376,7 @@ def main():
     print(classification_report(
         y_test, pred, labels=CLASSES,
         target_names=[TARGET_NAMES[i] for i in CLASSES],
-        zero_division=0
+        zero_division=0, digits=4
     ))
 
     save_results(
