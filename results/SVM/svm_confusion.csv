@@ -2,6 +2,6 @@
 Baseline,No_Accident,1449246,36861,2113
 Baseline,Minor,190862,125422,29801
 Baseline,Major,14253,51942,99500
-Fine tuned,No_Accident,1300981,177217,10022
-Fine tuned,Minor,87321,183159,75605
-Fine tuned,Major,2134,28440,135121
+Fine tuned,No_Accident,1237162,245280,5778
+Fine tuned,Minor,68520,220468,57097
+Fine tuned,Major,1223,39474,124998
